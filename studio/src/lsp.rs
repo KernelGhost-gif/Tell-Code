@@ -142,7 +142,7 @@ fn read_message(reader: &mut impl BufRead) -> Result<Value, String> {
         if header == "\r\n" || header == "\n" {
             break;
         }
-        if let Some((name, value)) = header.trim_end_matches(['\r', '\n']).split_once(':') {
+        if let Some((name, value)) = header.trim_end_matches(&['\r', '\n'][..]).split_once(':') {
             if name.eq_ignore_ascii_case("Content-Length") {
                 if content_length.is_some() {
                     return Err("LSP frame contains duplicate Content-Length headers".into());
