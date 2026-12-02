@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - "TellC/**"
+      - "examples/glassline.tell"
       - "lsp/**"
       - ".github/workflows/tellc.yml"
       - "scripts/build-tellc-windows.ps1"
   pull_request:
     paths:
       - "TellC/**"
+      - "examples/glassline.tell"
       - "lsp/**"
       - ".github/workflows/tellc.yml"
       - "scripts/build-tellc-windows.ps1"
@@ -52,6 +54,15 @@ jobs:
 
       - name: Run compiler and language server tests
         run: ctest --test-dir build/tellc --output-on-failure
+
+      - name: Compile and execute the shared Glassline example
+        run: |
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          build/tellc/tellc examples/glassline.tell -o "$temp_dir/glassline"
+          "$temp_dir/glassline" > "$temp_dir/output.txt"
+          printf '42\n' > "$temp_dir/expected.txt"
+          diff -u "$temp_dir/expected.txt" "$temp_dir/output.txt"
 
   macos-arm64-external:
     name: Apple silicon / external LLVM toolchain (PR validation)

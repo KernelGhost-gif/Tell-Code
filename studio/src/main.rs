@@ -5,7 +5,7 @@ mod trace;
 
 use buffer::SourceBuffer;
 use gpui::{
-    div, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, Render, Window,
+    div, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, Render, Window,
     WindowBounds, WindowOptions, prelude::*,
 };
 use gpui_platform::application;
@@ -287,7 +287,7 @@ impl Studio {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0x354a65)))
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| action(this, cx)))
     }
 
     fn lens_for_line(&self, line: usize) -> String {
@@ -613,7 +613,7 @@ impl Render for Studio {
                     .border_1().border_color(rgb(0x35465b)).bg(rgb(0x172231))
                     .track_focus(&self.focus_handle)
                     .on_key_down(cx.listener(Self::on_key_down))
-                    .on_click(cx.listener(|this, _, window, cx| { window.focus(&this.focus_handle, cx); }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { window.focus(&this.focus_handle, cx); }))
                     .child(editor_rows)
             )
             .child(div().h(px(24.)).text_sm().text_color(rgb(0xa5b5c8)).child(self.status.clone()))

@@ -158,7 +158,7 @@ pub enum TraceMessage {
 
 #[cfg(test)]
 mod tests {
-    use super::{JsonlDecoder, TraceEvent, TraceState};
+    use super::{JsonlDecoder, TraceEvent, TraceState, MAX_TRACE_EVENTS};
 
     fn record(sequence: u64, event_type: &str, text: Option<&str>) -> Vec<u8> {
         let mut value = serde_json::json!({

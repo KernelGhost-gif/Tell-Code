@@ -1,7 +1,7 @@
 # Glassline v0.1 — a small program shared by the Go runtime and TellC.
 to multiply(number: left, number: right) out number:
     return left * right
-end function
+end function.
 
 let number product be multiply(6, 7)
 say product
