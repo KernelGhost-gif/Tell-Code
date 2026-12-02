@@ -180,7 +180,7 @@ func XRaySource(source, filename string) (*XRayDocument, error) {
 		line:=strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw),"."))
 		if strings.HasPrefix(line,"#")||line=="" { continue }
 		library,module,alias:="","",""
-		if m:=xrayPythonImportRE.FindStringSubmatch(line);m!=nil {library,module,alias="python",strings.TrimSpace(m[1]),strings.TrimSpace(m[2])} else if m:=xrayJSImportRE.FindStringSubmatch(line);m!=nil {library,module,alias="javascript",strings.TrimSpace(m[1]),strings.TrimSpace(m[2])} else {continue}
+		if m:=xrayPythonImportRE.FindStringSubmatch(line);m!=nil {library="python";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else if m:=xrayJSImportRE.FindStringSubmatch(line);m!=nil {library="javascript";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else {continue}
 		module=strings.Trim(strings.TrimSpace(module),"\"'")
 		if alias=="" {if library=="python" {alias=module[strings.LastIndex(module,".")+1:]} else {alias=defaultJavaScriptAlias(module)}}
 		key:=library+"::"+module+"::"+alias;if seen[key]{continue};seen[key]=true
@@ -230,7 +230,7 @@ func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 func applyJavaScriptMetadata(item *XRayImport,types,source string){
 	joined:=types+string(rune(10))+source
 	for _,m:=range jsFunctionRE.FindAllStringSubmatch(joined,-1){
-		name,params,ret:=m[2],m[3],strings.TrimSpace(m[4]);doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
+		name,params,ret:=m[5],m[6],strings.TrimSpace(m[7]);doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
 		index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}};if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
 		fn:=&item.Exports[index];declared:=parseJSTypedParameters(params);if len(declared)>0{fn.Parameters=declared};if ret!=""{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(ret),"declared"}
 		for _,tag:=range jsParamDocRE.FindAllStringSubmatch(doc,-1){for p:=range fn.Parameters{if fn.Parameters[p].Name==tag[2]&&tag[1]!=""{fn.Parameters[p].Type,fn.Parameters[p].Confidence=mapJavaScriptType(tag[1]),"declared"}}}
