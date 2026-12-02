@@ -106,8 +106,8 @@ func (r *runtime) statement(s string, e *env) error {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(r.output, display(value))
-			return nil
+			_, err = fmt.Fprintln(r.output, display(value))
+			return err
 		}
 	}
 	for _, prefix := range []string{"give back ", "return "} {
@@ -238,7 +238,9 @@ func (r *runtime) statement(s string, e *env) error {
 				if err != nil {
 					return err
 				}
-				fmt.Fprint(r.output, display(value))
+				if _, writeErr := fmt.Fprint(r.output, display(value)); writeErr != nil {
+					return writeErr
+				}
 				line, err := r.reader.ReadString('\n')
 				if err != nil && len(line) == 0 {
 					return err
@@ -533,7 +535,9 @@ func (r *runtime) statement(s string, e *env) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(r.output, display(p))
+		if _, writeErr := fmt.Fprint(r.output, display(p)); writeErr != nil {
+			return writeErr
+		}
 		line, err := r.reader.ReadString('\n')
 		if err != nil && len(line) == 0 {
 			return err

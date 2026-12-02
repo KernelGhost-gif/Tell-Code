@@ -80,6 +80,8 @@ type runtime struct {
 	global          *env
 	reader          *bufio.Reader
 	output          io.Writer
+	traceSink       *TraceSink
+	builtinNames    map[string]bool
 	echoResults     bool
 	callDepth       int
 	callFrames      []callFrame
@@ -291,6 +293,10 @@ func newRuntime(filename string, input io.Reader, output io.Writer, limits Execu
 	}
 	r.global = newEnv(nil)
 	r.installBuiltins(r.global)
+	r.builtinNames = make(map[string]bool, len(r.global.values))
+	for name := range r.global.values {
+		r.builtinNames[name] = true
+	}
 	return r
 }
 func Check(source, filename string) error { _, err := parse(source, filename); return err }

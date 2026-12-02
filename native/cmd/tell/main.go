@@ -18,6 +18,9 @@ import (
 var version = "0.3.7"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "trace" {
+		os.Exit(runTraceCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	check := flag.Bool("check", false, "parse the program without running it")
 	typeCheck := flag.Bool("types", false, "check statically knowable type annotations")
 	typedMode := flag.Bool("typed", false, "require explicit variable, parameter, and return types")
@@ -32,7 +35,7 @@ func main() {
 	maxLoopIterations := flag.Int("max-loop-iterations", defaults.MaxLoopIterations, "maximum iterations in one loop or range")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Tell %s - a sentence-first programming language\n\n", version)
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init|pkg] [options] <program.tell|program.tbc|->\n       tell pkg <install|remove|list|update|sync> [arguments]\n       tell --version\n\nOptions:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init|pkg] [options] <program.tell|program.tbc|->\n       tell trace --jsonl [--max-events N] <program.tell>\n       tell pkg <install|remove|list|update|sync> [arguments]\n       tell --version\n\nOptions:\n")
 		flag.PrintDefaults()
 	}
 	args := os.Args[1:]
