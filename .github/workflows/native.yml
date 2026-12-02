@@ -2,7 +2,7 @@ name: Native runtime
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "feat/glassline-v0.1"]
   pull_request:
   workflow_dispatch:
 
@@ -42,6 +42,10 @@ jobs:
           python -m compileall -q tell tests scripts
           python -m unittest discover -s tests -v
 
+      - name: Run focused Glassline trace tests
+        working-directory: native
+        run: go test ./internal/tell ./cmd/tell -run 'Trace' -count=1 -v
+
       - name: Run native tests, race detector, and vet
         working-directory: native
         run: |
@@ -56,6 +60,27 @@ jobs:
 
       - name: Build Linux, macOS and Windows binaries
         run: ./scripts/build-all.sh
+
+      - name: Verify Glassline JSONL trace process output
+        run: |
+          ./releases/tell-linux-amd64 trace --jsonl examples/glassline.tell > "$RUNNER_TEMP/glassline.jsonl"
+          python - "$RUNNER_TEMP/glassline.jsonl" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          trace_path = pathlib.Path(sys.argv[1])
+          events = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+          assert events, "trace output is empty"
+          assert events[0]["type"] == "run.started", events[0]
+          assert events[-1]["type"] == "run.finished" and events[-1]["success"] is True, events[-1]
+          assert all(event["v"] == 1 for event in events), "unexpected trace protocol version"
+          assert [event["seq"] for event in events] == list(range(1, len(events) + 1)), "trace sequence is not contiguous"
+          stdout = "".join(event.get("text", "") for event in events if event["type"] == "stdout")
+          assert stdout == "42\n", f"unexpected Glassline stdout: {stdout!r}"
+          assert any(event["type"] == "statement" for event in events), "statement events are missing"
+          print(f"Glassline trace process test passed: {len(events)} JSONL events; stdout={stdout!r}")
+          PY
 
       - name: Verify process-level runtime conformance
         run: |

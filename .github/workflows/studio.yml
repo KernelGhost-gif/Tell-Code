@@ -1,6 +1,10 @@
 name: Tell Studio (Rust / GPUI)
 
 on:
+  push:
+    branches: [main, master, "feat/glassline-v0.1"]
+  pull_request:
+    branches: [main, master]
   workflow_dispatch:
   schedule:
     - cron: "41 3 * * 1"
@@ -27,5 +31,5 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxcb-xkb-dev libxrandr-dev libxi-dev libxcursor-dev \
             libwayland-dev libvulkan-dev pkg-config
-      - name: Check the GPUI application and run buffer tests
+      - name: Check the GPUI application and run buffer, trace, LSP and source-map tests
         run: cargo test --manifest-path studio/Cargo.toml
