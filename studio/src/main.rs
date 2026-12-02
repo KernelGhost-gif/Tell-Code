@@ -1,4 +1,5 @@
 mod buffer;
+mod lsp;
 mod source_map;
 mod trace;
 
@@ -8,11 +9,13 @@ use gpui::{
     WindowBounds, WindowOptions, prelude::*,
 };
 use gpui_platform::application;
+use lsp::{LspClient, LspDiagnostic, LspMessage};
 use std::{
-    env,
+    env, fs,
     io::Read,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
 };
 use trace::{JsonlDecoder, TraceMessage, TraceState};
@@ -24,6 +27,14 @@ struct Studio {
     diagnostics: String,
     trace: TraceState,
     selected_line: usize,
+    lsp_client: Option<LspClient>,
+    lsp_status: String,
+    lsp_diagnostics: Vec<LspDiagnostic>,
+    llvm_status: String,
+    llvm_stdout: String,
+    llvm_stdout_bytes: Vec<u8>,
+    llvm_exit_code: Option<i32>,
+    llvm_success: Option<bool>,
 }
 
 impl Studio {
@@ -38,6 +49,14 @@ impl Studio {
                     diagnostics: String::new(),
                     trace: TraceState::default(),
                     selected_line,
+                    lsp_client: None,
+                    lsp_status: "TellC LSP not started".into(),
+                    lsp_diagnostics: Vec::new(),
+                    llvm_status: "LLVM AOT has not been run".into(),
+                    llvm_stdout: String::new(),
+                    llvm_stdout_bytes: Vec::new(),
+                    llvm_exit_code: None,
+                    llvm_success: None,
                 }
             }
             Err(error) => Self {
@@ -47,6 +66,14 @@ impl Studio {
                 diagnostics: String::new(),
                 trace: TraceState::default(),
                 selected_line: 1,
+                lsp_client: None,
+                lsp_status: "TellC LSP not started".into(),
+                lsp_diagnostics: Vec::new(),
+                llvm_status: "LLVM AOT has not been run".into(),
+                llvm_stdout: String::new(),
+                llvm_stdout_bytes: Vec::new(),
+                llvm_exit_code: None,
+                llvm_success: None,
             },
         }
     }
@@ -58,6 +85,35 @@ impl Studio {
         }
     }
 
+    fn ensure_lsp(&mut self, path: PathBuf, source: String, cx: &mut Context<Self>) {
+        if let Some(client) = self.lsp_client.as_ref() {
+            if let Err(error) = client.update(source) {
+                self.lsp_status = error;
+            }
+            return;
+        }
+
+        let (sender, receiver) = async_channel::unbounded();
+        self.lsp_client = Some(LspClient::start(path, source, sender));
+        self.lsp_status = "Starting tell-lsp · checking typed TellC subset".into();
+        cx.spawn(async move |this, cx| {
+            while let Ok(message) = receiver.recv().await {
+                let _ = this.update(cx, |view, cx| {
+                    match message {
+                        LspMessage::Diagnostics(diagnostics) => {
+                            view.lsp_diagnostics = diagnostics;
+                        }
+                        LspMessage::Status(status) => {
+                            view.lsp_status = status;
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn run_current(&mut self, cx: &mut Context<Self>) {
         let path = match self.buffer.save() {
             Ok(path) => path.to_path_buf(),
@@ -67,13 +123,20 @@ impl Studio {
                 return;
             }
         };
+        self.ensure_lsp(path.clone(), self.buffer.text().to_string(), cx);
+
         let executable = env::var_os("TELL_NATIVE_EXECUTABLE").unwrap_or_else(|| "tell".into());
         self.status = format!("Tracing {}", path.display());
         self.trace.clear();
         self.diagnostics.clear();
+        self.llvm_success = None;
+        self.llvm_exit_code = None;
+        self.llvm_stdout.clear();
+        self.llvm_stdout_bytes.clear();
+        self.llvm_status = "Run LLVM to compare this Go execution".into();
+
         let (sender, receiver) = async_channel::bounded(128);
         thread::spawn(move || run_trace_process(executable, path, sender));
-
         cx.spawn(async move |this, cx| {
             while let Ok(message) = receiver.recv().await {
                 let finished = matches!(&message, TraceMessage::Finished { .. });
@@ -101,6 +164,64 @@ impl Studio {
                     break;
                 }
             }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn run_llvm_current(&mut self, cx: &mut Context<Self>) {
+        let source_path = match self.buffer.save() {
+            Ok(path) => path.to_path_buf(),
+            Err(error) => {
+                self.llvm_status = format!("Save before LLVM run failed: {error}");
+                cx.notify();
+                return;
+            }
+        };
+        self.ensure_lsp(source_path.clone(), self.buffer.text().to_string(), cx);
+
+        let compiler = match lsp::discover_compiler() {
+            Ok(compiler) => compiler,
+            Err(error) => {
+                self.llvm_status = error;
+                self.llvm_success = Some(false);
+                cx.notify();
+                return;
+            }
+        };
+        self.llvm_status = "Compiling with TellC / LLVM AOT…".into();
+        self.llvm_stdout.clear();
+        self.llvm_stdout_bytes.clear();
+        self.llvm_exit_code = None;
+        self.llvm_success = None;
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { compile_and_run_llvm(compiler, source_path) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(run) => {
+                        view.llvm_status = run.status;
+                        view.llvm_stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+                        view.llvm_stdout_bytes = run.stdout;
+                        view.llvm_exit_code = run.exit_code;
+                        view.llvm_success = Some(run.success);
+                        if !run.stderr.is_empty() {
+                            if !view.diagnostics.is_empty() {
+                                view.diagnostics.push('\n');
+                            }
+                            view.diagnostics.push_str(&run.stderr);
+                        }
+                    }
+                    Err(error) => {
+                        view.llvm_status = format!("TellC AOT failed: {error}");
+                        view.llvm_success = Some(false);
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
@@ -136,6 +257,13 @@ impl Studio {
             }
         }
         self.selected_line = self.buffer.cursor_position().0;
+        self.trace.run_success = None;
+        self.llvm_success = None;
+        if let Some(client) = self.lsp_client.as_ref() {
+            if let Err(error) = client.update(self.buffer.text().to_string()) {
+                self.lsp_status = error;
+            }
+        }
         self.status = if self.buffer.is_dirty() {
             format!("{} · unsaved", self.buffer.path().display())
         } else {
@@ -195,22 +323,126 @@ impl Studio {
     }
 
     fn timeline_text(&self) -> String {
-        let recent: Vec<String> = self
-            .trace
-            .events
-            .iter()
-            .rev()
-            .take(8)
-            .map(|event| {
-                let location = event
-                    .line
-                    .map(|line| format!(" L{line}"))
-                    .unwrap_or_default();
-                format!("#{} {}{}", event.sequence, event.event_type, location)
-            })
-            .collect();
+        let recent: Vec<String> = self.trace.events.iter().rev().take(8).map(|event| {
+            let location = event.line.map(|line| format!(" L{line}")).unwrap_or_default();
+            format!("#{} {}{}", event.sequence, event.event_type, location)
+        }).collect();
         recent.into_iter().rev().collect::<Vec<_>>().join("   ·   ")
     }
+
+    fn lsp_diagnostics_text(&self) -> String {
+        if self.lsp_diagnostics.is_empty() {
+            return "No TellC diagnostics (or diagnostics not received yet).".into();
+        }
+        let lines: Vec<&str> = self.buffer.text().lines().collect();
+        self.lsp_diagnostics.iter().map(|diagnostic| {
+            let line_index = diagnostic.range.start.line;
+            let line = lines.get(line_index).copied().unwrap_or("");
+            let column = crate::source_map::utf16_column_to_codepoint_column(
+                line,
+                diagnostic.range.start.character,
+            );
+            let severity = match diagnostic.severity {
+                Some(1) => "error",
+                Some(2) => "warning",
+                Some(3) => "info",
+                Some(4) => "hint",
+                _ => "diagnostic",
+            };
+            let source = diagnostic.source.as_deref().unwrap_or("tellc");
+            format!(
+                "{severity} · line {}, col {} · {source}: {}",
+                line_index + 1,
+                column,
+                diagnostic.message
+            )
+        }).collect::<Vec<_>>().join("\n")
+    }
+
+    fn parity_text(&self) -> (String, bool) {
+        match (self.trace.run_success, self.llvm_success) {
+            (Some(true), Some(true)) if self.trace.stdout.as_bytes() == self.llvm_stdout_bytes.as_slice() => {
+                ("Verified output parity · Go and TellC AOT succeeded".into(), true)
+            }
+            (Some(true), Some(true)) => {
+                ("Output mismatch · both engines succeeded".into(), false)
+            }
+            _ => ("Parity not established · both engines must succeed".into(), false),
+        }
+    }
+}
+
+struct EngineRun {
+    status: String,
+    stdout: Vec<u8>,
+    stderr: String,
+    exit_code: Option<i32>,
+    success: bool,
+}
+
+struct TemporaryBuildDirectory {
+    path: PathBuf,
+}
+
+impl TemporaryBuildDirectory {
+    fn create() -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!(
+            "tell-glassline-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TemporaryBuildDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn compile_and_run_llvm(compiler: std::ffi::OsString, source: PathBuf) -> Result<EngineRun, String> {
+    let directory = TemporaryBuildDirectory::create()
+        .map_err(|error| format!("could not create temporary build directory: {error}"))?;
+    let executable = directory.path.join(if cfg!(windows) { "tellc-program.exe" } else { "tellc-program" });
+    let compilation = Command::new(compiler)
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .map_err(|error| format!("could not start TellC compiler: {error}"))?;
+    if !compilation.status.success() {
+        let mut stderr = String::from_utf8_lossy(&compilation.stderr).into_owned();
+        if !compilation.stdout.is_empty() {
+            stderr.push_str(&String::from_utf8_lossy(&compilation.stdout));
+        }
+        return Ok(EngineRun {
+            status: format!("TellC compile failed · exit {:?}", compilation.status.code()),
+            stdout: Vec::new(),
+            stderr,
+            exit_code: compilation.status.code(),
+            success: false,
+        });
+    }
+
+    let execution = Command::new(&executable)
+        .output()
+        .map_err(|error| format!("TellC produced an executable that could not start: {error}"))?;
+    let success = execution.status.success();
+    let status = if success {
+        format!("TellC AOT finished · exit {:?}", execution.status.code())
+    } else {
+        format!("TellC program failed · exit {:?}", execution.status.code())
+    };
+    Ok(EngineRun {
+        status,
+        stdout: execution.stdout,
+        stderr: String::from_utf8_lossy(&execution.stderr).into_owned(),
+        exit_code: execution.status.code(),
+        success,
+    })
 }
 
 fn run_trace_process(
@@ -315,6 +547,7 @@ impl Render for Studio {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = Self::toolbar_button("Save", |this, cx| { this.save(); cx.notify(); }, cx);
         let run = Self::toolbar_button("Run Trace", |this, cx| this.run_current(cx), cx);
+        let run_llvm = Self::toolbar_button("Run LLVM", |this, cx| this.run_llvm_current(cx), cx);
         let file_name = self.buffer.path().display().to_string();
         let editor_text = self.buffer.editor_text();
         let mut editor_rows = div().flex().flex_col().gap_1();
@@ -359,10 +592,12 @@ impl Render for Studio {
             self.timeline_text()
         };
         let diagnostics = if self.diagnostics.is_empty() {
-            "No process diagnostics.".to_string()
+            "No runtime process diagnostics.".to_string()
         } else {
             self.diagnostics.clone()
         };
+        let lsp_diagnostics = self.lsp_diagnostics_text();
+        let (parity, parity_match) = self.parity_text();
 
         div().id("tell-studio").size_full().flex().flex_col().gap_3().p_4()
             .bg(rgb(0x101722)).text_color(rgb(0xe7edf5))
@@ -371,7 +606,7 @@ impl Render for Studio {
                     .child(div().flex().flex_col().gap_1()
                         .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Tell Studio · Glassline"))
                         .child(div().text_sm().text_color(rgb(0x9aa9bd)).child(file_name)))
-                    .child(div().flex().gap_2().child(save).child(run))
+                    .child(div().flex().gap_2().child(save).child(run).child(run_llvm))
             )
             .child(
                 div().flex_1().min_h(px(280.)).p_2().rounded_md()
@@ -384,16 +619,27 @@ impl Render for Studio {
             .child(div().h(px(24.)).text_sm().text_color(rgb(0xa5b5c8)).child(self.status.clone()))
             .child(div().h(px(96.)).p_3().rounded_md().border_1()
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
-                .child(div().text_xs().text_color(rgb(0x8fd4b2)).child("PROGRAM STDOUT"))
+                .child(div().text_xs().text_color(rgb(0x8fd4b2)).child("GO INTERPRETER · PROGRAM STDOUT"))
                 .child(stdout))
+            .child(div().h(px(72.)).p_3().rounded_md().border_1()
+                .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
+                .child(div().text_xs().text_color(rgb(0x9aa9bd)).child("TELL-C / LLVM AOT OUTPUT"))
+                .child(self.llvm_status.clone())
+                .child(format!("Exit: {:?}", self.llvm_exit_code))
+                .child(self.llvm_stdout.clone()))
+            .child(div().h(px(28.)).px_2().py_1().rounded_md().bg(rgb(0x0c121b))
+                .text_sm()
+                .text_color(if parity_match { rgb(0x8fd4b2) } else { rgb(0xa5b5c8) })
+                .child(parity))
             .child(div().h(px(52.)).p_2().rounded_md().border_1()
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
                 .child(div().text_xs().text_color(rgb(0x9aa9bd)).child("EXECUTION TIMELINE"))
                 .child(div().text_xs().child(timeline)))
-            .child(div().h(px(52.)).p_2().rounded_md().border_1()
+            .child(div().h(px(92.)).p_2().rounded_md().border_1()
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
-                .child(div().text_xs().text_color(rgb(0xffa5a5)).child("DIAGNOSTICS"))
-                .child(div().text_xs().child(diagnostics)))
+                .child(div().text_xs().text_color(rgb(0x9aa9bd)).child(self.lsp_status.clone()))
+                .child(div().text_xs().child(lsp_diagnostics))
+                .child(div().text_xs().text_color(rgb(0xffa5a5)).child(diagnostics)))
     }
 }
 

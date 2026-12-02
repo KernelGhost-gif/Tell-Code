@@ -33,6 +33,12 @@ pub fn byte_offset_to_codepoint_column(line: &str, byte_offset: usize) -> usize 
     line[..boundary].chars().count() + 1
 }
 
+/// Convert a zero-based LSP UTF-16 column into a one-based code-point column.
+pub fn utf16_column_to_codepoint_column(line: &str, utf16_column: usize) -> usize {
+    let byte_offset = utf16_column_to_byte_offset(line, utf16_column);
+    byte_offset_to_codepoint_column(line, byte_offset)
+}
+
 /// Convert a one-based Unicode code-point column into a UTF-8 byte offset.
 pub fn codepoint_column_to_byte_offset(line: &str, codepoint_column: usize) -> usize {
     line.char_indices()
@@ -46,6 +52,7 @@ mod tests {
     use super::{
         byte_offset_to_codepoint_column, codepoint_column_to_byte_offset,
         codepoint_column_to_utf16, utf16_column_to_byte_offset,
+        utf16_column_to_codepoint_column,
     };
 
     #[test]
@@ -56,6 +63,8 @@ mod tests {
         assert_eq!(codepoint_column_to_utf16(line, 4), 4);
         assert_eq!(utf16_column_to_byte_offset(line, 3), "a猫".len());
         assert_eq!(utf16_column_to_byte_offset(line, 4), "a猫🙂".len());
+        assert_eq!(utf16_column_to_codepoint_column(line, 3), 3);
+        assert_eq!(utf16_column_to_codepoint_column(line, 4), 4);
     }
 
     #[test]

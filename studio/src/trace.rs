@@ -55,6 +55,7 @@ pub struct TraceState {
     pub latest_by_line: BTreeMap<usize, TraceEvent>,
     pub stdout: String,
     pub error_line: Option<usize>,
+    pub run_success: Option<bool>,
 }
 
 impl TraceState {
@@ -64,6 +65,8 @@ impl TraceState {
 
     pub fn apply(&mut self, event: TraceEvent) {
         match event.event_type.as_str() {
+            "run.started" => self.run_success = None,
+            "run.finished" => self.run_success = event.success,
             "statement" => {
                 if let Some(line) = event.line {
                     self.latest_by_line.insert(line, event.clone());
