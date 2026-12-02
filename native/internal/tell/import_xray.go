@@ -176,15 +176,14 @@ func XRaySource(source, filename string) (*XRayDocument, error) {
 	if filename != "" && filename != "-" { absolute, err := filepath.Abs(filename); if err != nil { return nil,err }; base=filepath.Dir(absolute) }
 	result := &XRayDocument{Version:1,Imports:[]XRayImport{}}
 	seen:=map[string]bool{}
-	for _,raw:=range strings.Split(source,"
-") {
+	for _,raw:=range strings.FieldsFunc(source, func(r rune) bool { return r == 10 || r == 13 }) {
 		line:=strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw),"."))
 		if strings.HasPrefix(line,"#")||line=="" { continue }
 		library,module,alias:="","",""
 		if m:=xrayPythonImportRE.FindStringSubmatch(line);m!=nil {library,module,alias="python",strings.TrimSpace(m[1]),strings.TrimSpace(m[2])} else if m:=xrayJSImportRE.FindStringSubmatch(line);m!=nil {library,module,alias="javascript",strings.TrimSpace(m[1]),strings.TrimSpace(m[2])} else {continue}
 		module=strings.Trim(strings.TrimSpace(module),"\"'")
 		if alias=="" {if library=="python" {alias=module[strings.LastIndex(module,".")+1:]} else {alias=defaultJavaScriptAlias(module)}}
-		key:=library+" "+module+" "+alias;if seen[key]{continue};seen[key]=true
+		key:=library+"::"+module+"::"+alias;if seen[key]{continue};seen[key]=true
 		item:=XRayImport{Alias:alias,Library:library,Module:module,RuntimeStatus:"unavailable",Exports:[]XRayFunction{}}
 		md,err:=inspectXRayModule(library,module,base)
 		if err!=nil {item.Error=err.Error()} else {item.RuntimeStatus,item.SourcePath,item.Exports="ready",md.SourcePath,md.Functions;if library=="javascript"{applyJavaScriptMetadata(&item,md.TypesText,md.SourceText)}}
@@ -208,7 +207,7 @@ func inspectXRayModule(library,module,base string)(xrayMetadata,error){
 	if base==""{base="."};var md xrayMetadata;var err error
 	if library=="javascript"{md,err=inspectJavaScriptXRay(module,base)}else{md,err=inspectPythonXRay(module,base)};if err!=nil{return xrayMetadata{},err}
 	path:=md.SourcePath;if path==""{path=module};mtime:=int64(0);if st,e:=os.Stat(path);e==nil{mtime=st.ModTime().UnixNano()}
-	key:=library+" "+filepath.Clean(path)+" "+fmt.Sprint(mtime)
+	key:=library+"::"+filepath.Clean(path)+"::"+fmt.Sprint(mtime)
 	xrayCache.RLock();cached,ok:=xrayCache.entries[key];xrayCache.RUnlock();if ok{return cached,nil}
 	xrayCache.Lock();xrayCache.entries[key]=md;xrayCache.Unlock();return md,nil
 }
@@ -225,12 +224,11 @@ func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 	input,_:=json.Marshal(map[string]string{"module":module,"base_dir":base});ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
 	cmd:=exec.CommandContext(ctx,exe,"--input-type=module","-e",javaScriptXRayProgram);cmd.Dir=base;cmd.Stdin=bytes.NewReader(input);var out,stderr bytes.Buffer;cmd.Stdout,cmd.Stderr=&out,&stderr
 	if err=cmd.Run();err!=nil{if ctx.Err()==context.DeadlineExceeded{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray for %s timed out",module)};return xrayMetadata{},fmt.Errorf("JavaScript X-Ray failed: %s",strings.TrimSpace(stderr.String()))}
-	const marker="TELL_XRAY";text:=out.String();index:=strings.LastIndex(text,marker);if index<0{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray returned no response: %s",strings.TrimSpace(stderr.String()))}
+	const marker = string(rune(30)) + "TELL_XRAY" + string(rune(30))text:=out.String();index:=strings.LastIndex(text,marker);if index<0{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray returned no response: %s",strings.TrimSpace(stderr.String()))}
 	var md xrayMetadata;if err=json.Unmarshal([]byte(strings.TrimSpace(text[index+len(marker):])),&md);err!=nil{return md,fmt.Errorf("invalid JavaScript X-Ray response: %w",err)};if md.Error!=""{return md,fmt.Errorf("JavaScript module %s: %s",module,md.Error)};return md,nil
 }
 func applyJavaScriptMetadata(item *XRayImport,types,source string){
-	joined:=types+"
-"+source
+	joined:=types+string(rune(10))+source
 	for _,m:=range jsFunctionRE.FindAllStringSubmatch(joined,-1){
 		name,params,ret:=m[2],m[3],strings.TrimSpace(m[4]);doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
 		index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}};if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
@@ -250,7 +248,7 @@ func parseJSTypedParameters(s string)[]XRayParameter{
 }
 func splitJavaScriptParameters(s string)[]string{
 	var out []string;start,depth:=0,0;var quote byte;escape:=false
-	for i:=0;i<len(s);i++{c:=s[i];if quote!=0{if escape{escape=false}else if c=='\'{escape=true}else if c==quote{quote=0};continue};if c=='"'||c=='\''||c==96{quote=c;continue};switch c{case '<','(','[','{':depth++;case '>',')',']','}':if depth>0{depth--}};if c==','&&depth==0{out=append(out,s[start:i]);start=i+1}}
+	for i:=0;i<len(s);i++{c:=s[i];if quote!=0{if escape{escape=false}else if c==92{escape=true}else if c==quote{quote=0};continue};if c=='"'||c==92'||c==96{quote=c;continue};switch c{case '<','(','[','{':depth++;case '>',')',']','}':if depth>0{depth--}};if c==','&&depth==0{out=append(out,s[start:i]);start=i+1}}
 	if strings.TrimSpace(s[start:])!=""{out=append(out,s[start:])};return out
 }
 func mapJavaScriptType(s string)string{
@@ -260,5 +258,4 @@ func mapJavaScriptType(s string)string{
 	if strings.HasPrefix(t,"Array<")||strings.HasPrefix(t,"ReadonlyArray<"){a,b:=strings.Index(t,"<"),strings.LastIndex(t,">");if a>=0&&b>a{return "list of "+mapJavaScriptType(t[a+1:b])}}
 	if strings.HasPrefix(t,"Record<")||strings.HasPrefix(t,"{"){return "dictionary"};return "any"
 }
-func cleanJSDoc(s string)string{var out []string;for _,line:=range strings.Split(s,"
-"){line=strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line),"*"));if line==""||strings.HasPrefix(line,"@"){continue};out=append(out,line)};return strings.TrimSpace(strings.Join(out," "))}
+func cleanJSDoc(s string)string{var out []string;for _,line:=range strings.FieldsFunc(s, func(r rune) bool { return r == 10 || r == 13 }){line=strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line),"*"));if line==""||strings.HasPrefix(line,"@"){continue};out=append(out,line)};return strings.TrimSpace(strings.Join(out," "))}
