@@ -3,6 +3,12 @@
 <img src="assets/tell-banner-dark.svg" alt="Tell Code" width="100%">
 
 <p>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml"><img alt="Native runtime CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml"><img alt="Tell Studio CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml"><img alt="TellC LLVM CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml/badge.svg?branch=main"></a>
+</p>
+
+<p>
   <a href="#quick-start">Quick start</a> ·
   <a href="#the-language">Language</a> ·
   <a href="#what-you-get">Features</a> ·
