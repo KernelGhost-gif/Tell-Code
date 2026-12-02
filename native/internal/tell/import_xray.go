@@ -224,7 +224,7 @@ func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 	input,_:=json.Marshal(map[string]string{"module":module,"base_dir":base});ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
 	cmd:=exec.CommandContext(ctx,exe,"--input-type=module","-e",javaScriptXRayProgram);cmd.Dir=base;cmd.Stdin=bytes.NewReader(input);var out,stderr bytes.Buffer;cmd.Stdout,cmd.Stderr=&out,&stderr
 	if err=cmd.Run();err!=nil{if ctx.Err()==context.DeadlineExceeded{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray for %s timed out",module)};return xrayMetadata{},fmt.Errorf("JavaScript X-Ray failed: %s",strings.TrimSpace(stderr.String()))}
-	const marker = string(rune(30)) + "TELL_XRAY" + string(rune(30))text:=out.String();index:=strings.LastIndex(text,marker);if index<0{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray returned no response: %s",strings.TrimSpace(stderr.String()))}
+	const marker = string(rune(30)) + "TELL_XRAY" + string(rune(30));text:=out.String();index:=strings.LastIndex(text,marker);if index<0{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray returned no response: %s",strings.TrimSpace(stderr.String()))}
 	var md xrayMetadata;if err=json.Unmarshal([]byte(strings.TrimSpace(text[index+len(marker):])),&md);err!=nil{return md,fmt.Errorf("invalid JavaScript X-Ray response: %w",err)};if md.Error!=""{return md,fmt.Errorf("JavaScript module %s: %s",module,md.Error)};return md,nil
 }
 func applyJavaScriptMetadata(item *XRayImport,types,source string){
@@ -248,7 +248,7 @@ func parseJSTypedParameters(s string)[]XRayParameter{
 }
 func splitJavaScriptParameters(s string)[]string{
 	var out []string;start,depth:=0,0;var quote byte;escape:=false
-	for i:=0;i<len(s);i++{c:=s[i];if quote!=0{if escape{escape=false}else if c==92{escape=true}else if c==quote{quote=0};continue};if c=='"'||c==92'||c==96{quote=c;continue};switch c{case '<','(','[','{':depth++;case '>',')',']','}':if depth>0{depth--}};if c==','&&depth==0{out=append(out,s[start:i]);start=i+1}}
+	for i:=0;i<len(s);i++{c:=s[i];if quote!=0{if escape{escape=false}else if c==92{escape=true}else if c==quote{quote=0};continue};if c==34||c==39||c==96{quote=c;continue};switch c{case '<','(','[','{':depth++;case '>',')',']','}':if depth>0{depth--}};if c==','&&depth==0{out=append(out,s[start:i]);start=i+1}}
 	if strings.TrimSpace(s[start:])!=""{out=append(out,s[start:])};return out
 }
 func mapJavaScriptType(s string)string{
