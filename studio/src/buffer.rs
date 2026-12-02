@@ -1,5 +1,7 @@
 use std::{ fs, io, path::{Path, PathBuf} };
 
+use crate::source_map;
+
 /// UTF-8 source buffer with a byte-safe caret and a single-file save target.
 #[derive(Debug, Clone)]
 pub struct SourceBuffer { path: PathBuf, text: String, cursor: usize, dirty: bool }
@@ -19,6 +21,13 @@ impl SourceBuffer {
     pub fn text(&self) -> &str { &self.text }
     pub fn is_dirty(&self) -> bool { self.dirty }
     pub fn editor_text(&self) -> String { let mut value = self.text.clone(); value.insert_str(self.cursor, "▏"); value }
+    pub fn cursor_position(&self) -> (usize, usize) {
+        let prefix = &self.text[..self.cursor];
+        let line_start = prefix.rfind('\n').map(|index| index + 1).unwrap_or(0);
+        let line_number = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let column = source_map::byte_offset_to_codepoint_column(&self.text[line_start..], prefix.len() - line_start);
+        (line_number, column)
+    }
     pub fn insert(&mut self, value: &str) {
         if value.is_empty() { return; }
         self.text.insert_str(self.cursor, value);
