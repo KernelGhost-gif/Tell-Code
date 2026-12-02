@@ -59,13 +59,12 @@ var xrayCache = struct {
 	entries map[string]xrayMetadata
 }{entries: make(map[string]xrayMetadata)}
 var (
-	xrayPythonImportRE = regexp.MustCompile(`(?i)^uses+thes+pythons+librarys+calleds+(.+?)(?:s+ass+([A-Za-z_][A-Za-z0-9_]*))?$`)
-	xrayJSImportRE = regexp.MustCompile(`(?i)^uses+thes+javascripts+librarys+calleds+(.+?)(?:s+ass+([A-Za-z_][A-Za-z0-9_]*))?$`)
-	xrayCallRE = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*).([A-Za-z_$][A-Za-z0-9_$]*)s*(`)
-	jsFunctionRE = regexp.MustCompile(`(?s)(/**.*?*/s*)?(?:exports+)?(?:declares+)?(?:asyncs+)?functions+([A-Za-z_$][A-Za-z0-9_$]*)s*(([^)]*))s*(?::s*([^{;
-]+))?`)
-	jsParamDocRE = regexp.MustCompile(`@params+(?:{([^}]+)}s*)?(?:[?([A-Za-z_$][A-Za-z0-9_$]*)(?:=[^]]+)?]?)`)
-	jsReturnDocRE = regexp.MustCompile(`@returns?s+(?:{([^}]+)})`)
+	xrayPythonImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+python[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
+	xrayJSImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+javascript[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
+	xrayCallRE = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)[.]([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]`)
+	jsFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]([^)]*)[)][[:space:]]*(:[[:space:]]*[^{};]+)?`)
+	jsParamDocRE = regexp.MustCompile(`@param[[:space:]]+[{]([^}]+)[}][[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)`)
+	jsReturnDocRE = regexp.MustCompile(`@returns?[[:space:]]+[{]([^}]+)[}]`)
 )
 
 const pythonXRayProgram = `import contextlib, importlib, importlib.util, inspect, json, os, sys, typing
@@ -230,7 +229,7 @@ func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 func applyJavaScriptMetadata(item *XRayImport,types,source string){
 	joined:=types+string(rune(10))+source
 	for _,m:=range jsFunctionRE.FindAllStringSubmatch(joined,-1){
-		name,params,ret:=m[5],m[6],strings.TrimSpace(m[7]);doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
+		name,params,ret:=m[5],m[6],strings.TrimSpace(strings.TrimPrefix(m[7],":"));doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
 		index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}};if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
 		fn:=&item.Exports[index];declared:=parseJSTypedParameters(params);if len(declared)>0{fn.Parameters=declared};if ret!=""{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(ret),"declared"}
 		for _,tag:=range jsParamDocRE.FindAllStringSubmatch(doc,-1){for p:=range fn.Parameters{if fn.Parameters[p].Name==tag[2]&&tag[1]!=""{fn.Parameters[p].Type,fn.Parameters[p].Confidence=mapJavaScriptType(tag[1]),"declared"}}}
