@@ -74,7 +74,7 @@ var (
 	jsReturnDocRE = regexp.MustCompile(`@returns?[[:space:]]+[{]([^}]+)[}]`)
 )
 
-const pythonXRayProgram = `import contextlib, importlib, importlib.util, inspect, json, os, sys, typing
+const pythonXRayProgram = `import contextlib, importlib, importlib.util, inspect, json, math, os, sys, typing
 def mapped(annotation):
     if annotation is inspect.Signature.empty: return "any", "dynamic"
     if annotation is None or annotation is type(None): return "nothing", "declared"
@@ -96,10 +96,26 @@ def mapped(annotation):
             return "list of " + aliases.get(inner,"any"), "declared"
         if raw.startswith(("dict[","Dict[")): return "dictionary", "declared"
     return "any", "declared"
+def safe_literal(value):
+    value_type = type(value)
+    if value is None or value_type in (bool, int, str):
+        return True
+    if value_type is float:
+        return math.isfinite(value)
+    if value_type in (list, tuple):
+        return all(safe_literal(item) for item in value)
+    if value_type is dict:
+        return all(type(key) is str and safe_literal(item) for key, item in value.items())
+    return False
+
 def default_value(value):
     if value is inspect.Parameter.empty: return False, ""
-    try: return True, repr(value)
-    except Exception: return True, "<default>"
+    if safe_literal(value):
+        try:
+            return True, json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except Exception:
+            pass
+    return True, "<default>"
 request = json.load(sys.stdin)
 base = request.get("base_dir") or os.getcwd()
 name = request["module"]
@@ -158,7 +174,7 @@ function params(fn) {
     return {name:/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n)?n:"arg"+i,type:"any",confidence:"dynamic",has_default:def,optional:def,default:def?p.trim().slice(p.indexOf("=")+1).trim():""};});
 }
 try {
- const req=JSON.parse(fs.readFileSync(0,"utf8"));const cwd=req.base_dir||process.cwd();const spec=req.module;
+ const req=JSON.parse(fs.readFileSync(0,"utf8"));const cwd=path.resolve(req.base_dir||process.cwd());const spec=req.module;
  const isPath=path.isAbsolute(spec)||spec.startsWith("./")||spec.startsWith("../")||/\.(?:m?js|cjs)$/i.test(spec);
  const require=createRequire(path.join(cwd,".tell-xray-resolver.cjs"));let resolved="";
  if(isPath)resolved=path.resolve(cwd,spec);else if(!spec.startsWith("node:")){try{resolved=require.resolve(spec);}catch{}}
