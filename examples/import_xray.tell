@@ -1,0 +1,9 @@
+# Inspect only: this example imports metadata but does not execute these calls.
+Use the Python library called math as maths.
+Use the Python library called statistics as stats.
+Use the JavaScript library called ./xray_helpers.mjs as helpers.
+
+Let measurements be [12, 15, 18, 21, 24].
+Say maths.sqrt(81).
+Say stats.mean(measurements).
+Say helpers.normalize(measurements).
