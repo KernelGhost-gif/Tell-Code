@@ -215,3 +215,19 @@ func TestLocalPythonImportDerivesAliasFromFilename(t *testing.T) {
 		t.Fatalf("default local Python alias = %q, want helpers", got)
 	}
 }
+
+
+func TestCallPythonSupportsLocalModulePath(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	directory := t.TempDir()
+	module := writeXRayFixture(t, directory, "local_bridge.py", "def increment(value: int) -> int:\n    return value + 1\n")
+	result, err := callPython(module, "increment", []any{float64(41)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := result.(float64); !ok || value != 42 {
+		t.Fatalf("local Python bridge returned %#v, want 42", result)
+	}
+}
