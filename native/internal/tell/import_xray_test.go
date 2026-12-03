@@ -198,3 +198,20 @@ func TestXRayJavaScriptTypeMapping(t *testing.T) {
 		}
 	}
 }
+
+
+func TestLocalPythonImportDerivesAliasFromFilename(t *testing.T) {
+	directory := t.TempDir()
+	module := filepath.Join(directory, "helpers.py")
+	source := "Use the Python library called " + module + ".\n"
+	nodes, err := parse(source, filepath.Join(directory, "program.tell"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || nodes[0].simple == nil || nodes[0].simple.kind != "import_python" {
+		t.Fatalf("local Python import was not parsed: %#v", nodes)
+	}
+	if got := nodes[0].simple.names[0]; got != "helpers" {
+		t.Fatalf("default local Python alias = %q, want helpers", got)
+	}
+}
