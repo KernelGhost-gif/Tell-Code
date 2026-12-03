@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 using llvm::StringRef;
@@ -258,12 +260,12 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
     bool shutdown_requested = false;
     std::mutex xray_mutex;
     std::condition_variable xray_condition;
-    std::thread xray_thread;
     bool xray_stopping = false;
     std::map<std::string, std::string> xray_latest_source;
     std::map<std::string, std::string> xray_pending;
     std::set<std::string> xray_working;
     std::map<std::string, ForeignAliases> xray_results;
+    std::thread xray_thread;
 
     void schedule_xray(const std::string& uri, const std::string& source) {
         std::string normalized = source;
@@ -277,6 +279,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
             xray_working.erase(uri);
             xray_results[uri] = {};
         } else {
+            xray_results.erase(uri);
             xray_pending[uri] = source;
         }
         xray_condition.notify_all();
@@ -449,7 +452,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
                             if (function != imported->second.end()) {
                                 std::string value = "**" + function->second.signature + "**";
                                 if (!function->second.documentation.empty())
-                                    value += StringRef::withNullAsEmpty("\n").str() + "\n" + function->second.documentation;
+                                    value += "\n\n" + function->second.documentation;
                                 result = json::Object{{"contents", json::Object{
                                     {"kind", "markdown"}, {"value", value}}}};
                             }
