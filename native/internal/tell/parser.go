@@ -496,6 +496,9 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 
 	if rest, ok := prefixFold(source, "use the python library called "); ok {
 		moduleName, alias, hasAlias := splitFoldOnce(rest, " as ")
+		if !hasAlias {
+			moduleName = rest
+		}
 		moduleName = strings.TrimSpace(moduleName)
 		if _, err := newPythonModule(moduleName); err == nil {
 			if !hasAlias {
@@ -516,6 +519,9 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 	}
 	if rest, ok := prefixFold(source, "use the javascript library called "); ok {
 		moduleName, alias, hasAlias := splitFoldOnce(rest, " as ")
+		if !hasAlias {
+			moduleName = rest
+		}
 		moduleName = strings.TrimSpace(moduleName)
 		if module, err := newJavaScriptModule(moduleName); err == nil {
 			if !hasAlias {
