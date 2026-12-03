@@ -68,7 +68,7 @@ func TestXRayPythonAnnotationsAndDoesNotInvokeExports(t *testing.T) {
 	expected := []struct{ name, typ, defaultValue string }{
 		{"values", "list of number", ""},
 		{"scale", "number", "1.5"},
-		{"label", "text", "'x'"},
+		{"label", "text", `+"`"+`"x"`+"`"+`},
 	}
 	for index, item := range expected {
 		if index >= len(summary.Parameters) {
