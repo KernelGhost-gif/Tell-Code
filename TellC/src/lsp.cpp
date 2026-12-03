@@ -256,6 +256,87 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
                     snippet += std::string(1, '
     std::map<std::string, std::string> documents;
     bool shutdown_requested = false;
+    std::mutex xray_mutex;
+    std::condition_variable xray_condition;
+    std::thread xray_thread;
+    bool xray_stopping = false;
+    std::map<std::string, std::string> xray_latest_source;
+    std::map<std::string, std::string> xray_pending;
+    std::set<std::string> xray_working;
+    std::map<std::string, ForeignAliases> xray_results;
+
+    void schedule_xray(const std::string& uri, const std::string& source) {
+        std::string normalized = source;
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+        std::lock_guard<std::mutex> guard(xray_mutex);
+        xray_latest_source[uri] = source;
+        if (normalized.find("use the python library called ") == std::string::npos &&
+            normalized.find("use the javascript library called ") == std::string::npos) {
+            xray_pending.erase(uri);
+            xray_working.erase(uri);
+            xray_results[uri] = {};
+        } else {
+            xray_pending[uri] = source;
+        }
+        xray_condition.notify_all();
+    }
+
+    void clear_xray(const std::string& uri) {
+        std::lock_guard<std::mutex> guard(xray_mutex);
+        xray_latest_source.erase(uri);
+        xray_pending.erase(uri);
+        xray_working.erase(uri);
+        xray_results.erase(uri);
+        xray_condition.notify_all();
+    }
+
+    void xray_loop() {
+        std::unique_lock<std::mutex> lock(xray_mutex);
+        while (!xray_stopping) {
+            xray_condition.wait(lock, [this] { return xray_stopping || !xray_pending.empty(); });
+            if (xray_stopping) break;
+            auto pending = xray_pending.begin();
+            const std::string uri = pending->first;
+            const std::string source = pending->second;
+            xray_pending.erase(pending);
+            xray_working.insert(uri);
+            const bool superseded = xray_condition.wait_for(
+                lock, std::chrono::milliseconds(250), [this, &uri, &source] {
+                    auto latest = xray_latest_source.find(uri);
+                    return xray_stopping || latest == xray_latest_source.end() ||
+                           latest->second != source;
+                });
+            if (xray_stopping) break;
+            if (superseded) {
+                xray_working.erase(uri);
+                xray_condition.notify_all();
+                continue;
+            }
+            lock.unlock();
+            ForeignAliases inspected = inspect_foreign_imports(uri, source);
+            lock.lock();
+            auto latest = xray_latest_source.find(uri);
+            if (latest != xray_latest_source.end() && latest->second == source)
+                xray_results[uri] = std::move(inspected);
+            xray_working.erase(uri);
+            xray_condition.notify_all();
+        }
+    }
+
+    ForeignAliases foreign_functions(const std::string& uri) {
+        std::unique_lock<std::mutex> lock(xray_mutex);
+        if (xray_results.find(uri) == xray_results.end() &&
+            (xray_pending.find(uri) != xray_pending.end() || xray_working.find(uri) != xray_working.end())) {
+            xray_condition.wait_for(lock, std::chrono::milliseconds(1800), [this, &uri] {
+                return xray_stopping || xray_results.find(uri) != xray_results.end() ||
+                       (xray_pending.find(uri) == xray_pending.end() &&
+                        xray_working.find(uri) == xray_working.end());
+            });
+        }
+        auto result = xray_results.find(uri);
+        return result == xray_results.end() ? ForeignAliases{} : result->second;
+    }
 
     static void send(json::Object message) {
         std::string body;
@@ -279,6 +360,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
 
         if (method == "textDocument/didClose") {
             documents.erase(uri->str());
+            clear_xray(uri->str());
             publish(*uri, {});
             return;
         }
@@ -297,6 +379,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
 
         auto& buffer = documents[uri->str()];
         buffer = source->str();
+        schedule_xray(uri->str(), buffer);
         publish(*uri, diagnostics(buffer), document->getInteger("version"));
     }
 
