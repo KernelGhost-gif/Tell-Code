@@ -21,6 +21,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "trace" {
 		os.Exit(runTraceCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "xray" {
+		os.Exit(runXRayCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	check := flag.Bool("check", false, "parse the program without running it")
 	typeCheck := flag.Bool("types", false, "check statically knowable type annotations")
 	typedMode := flag.Bool("typed", false, "require explicit variable, parameter, and return types")
