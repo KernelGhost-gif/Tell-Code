@@ -70,6 +70,7 @@ var (
 	xrayCallRE = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)[.]([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]`)
 	jsFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]([^)]*)[)][[:space:]]*(:[[:space:]]*[^{};]+)?`)
 	jsVariableFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*:[[:space:]]*[(]([^)]*)[)][[:space:]]*=>[[:space:]]*([^;\n]+)`)
+	jsSourceArrowRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*=[[:space:]]*(async[[:space:]]*)?[(]([^)]*)[)][[:space:]]*=>`)
 	jsParamDocRE = regexp.MustCompile(`@param[[:space:]]+[{]([^}]+)[}][[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	jsReturnDocRE = regexp.MustCompile(`@returns?[[:space:]]+[{]([^}]+)[}]`)
 )
@@ -333,6 +334,16 @@ func applyJavaScriptMetadata(item *XRayImport,types,source string){
 	matches:=jsFunctionRE.FindAllStringSubmatch(joined,-1)
 	matches=append(matches,jsVariableFunctionRE.FindAllStringSubmatch(joined,-1)...)
 	for _,m:=range matches { mergeJavaScriptSignature(item,m) }
+	for _,m:=range jsSourceArrowRE.FindAllStringSubmatch(source,-1) {
+		if len(m) < 7 { continue }
+		name := m[4]
+		found := false
+		for _,function := range item.Exports { if function.Name == name { found = true; break } }
+		if !found { continue }
+		synthetic := make([]string,8)
+		synthetic[1], synthetic[5], synthetic[6] = m[1], name, m[6]
+		mergeJavaScriptSignature(item,synthetic)
+	}
 	sort.Slice(item.Exports,func(i,j int)bool{return item.Exports[i].Name<item.Exports[j].Name})
 }
 func mergeJavaScriptSignature(item *XRayImport,m []string) {
@@ -342,7 +353,21 @@ func mergeJavaScriptSignature(item *XRayImport,m []string) {
 	index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}}
 	if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
 	fn:=&item.Exports[index]
-	declared:=parseJSTypedParameters(params);if len(declared)>0{fn.Parameters=declared}
+	declared:=parseJSTypedParameters(params)
+	for _,parameter := range declared {
+		parameterIndex := -1
+		for i := range fn.Parameters { if fn.Parameters[i].Name == parameter.Name { parameterIndex = i; break } }
+		if parameterIndex < 0 {
+			fn.Parameters = append(fn.Parameters, parameter)
+			continue
+		}
+		existing := &fn.Parameters[parameterIndex]
+		if parameter.Confidence == "declared" {
+			existing.Type, existing.Confidence = parameter.Type, "declared"
+		}
+		if parameter.Optional { existing.Optional = true }
+		if parameter.HasDefault { existing.Default, existing.HasDefault = parameter.Default, true }
+	}
 	if ret!=""{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(ret),"declared"}
 	for _,tag:=range jsParamDocRE.FindAllStringSubmatch(doc,-1){for p:=range fn.Parameters{if fn.Parameters[p].Name==tag[2]&&tag[1]!=""{fn.Parameters[p].Type,fn.Parameters[p].Confidence=mapJavaScriptType(tag[1]),"declared"}}}
 	if tag:=jsReturnDocRE.FindStringSubmatch(doc);len(tag)>1{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(tag[1]),"declared"}
