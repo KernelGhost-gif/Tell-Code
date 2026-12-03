@@ -52,12 +52,18 @@ type xrayMetadata struct {
 	Error string `json:"error"`
 	SourceText string `json:"source_text"`
 	TypesText string `json:"types_text"`
+	TypesPath string `json:"types_path"`
 }
 
+type xrayCacheEntry struct {
+	metadata xrayMetadata
+	sourceMtime int64
+	typesMtime int64
+}
 var xrayCache = struct {
 	sync.RWMutex
-	entries map[string]xrayMetadata
-}{entries: make(map[string]xrayMetadata)}
+	entries map[string]xrayCacheEntry
+}{entries: make(map[string]xrayCacheEntry)}
 var (
 	xrayPythonImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+python[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
 	xrayJSImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+javascript[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
@@ -164,9 +170,9 @@ try {
    const candidates=[stem+".d.ts",stem+".d.mts",stem+".d.cts",path.join(d,"index.d.ts")];let cur=d;
    for(let i=0;i<8;i++){const p=read(path.join(cur,"package.json"));if(p){try{const j=JSON.parse(p);if(j.types)candidates.unshift(path.resolve(cur,j.types));if(j.typings)candidates.unshift(path.resolve(cur,j.typings));}catch{}}
     const up=path.dirname(cur);if(up===cur)break;cur=up;}
-   for(const f of candidates){const t=read(f);if(t){typesText=t;break;}}
+   for(const f of candidates){const t=read(f);if(t){typesText=t;typesPath=f;break;}}
  }
- process.stdout.write("\u001eTELL_XRAY\u001e"+JSON.stringify({source_path:sourcePath,source_text:sourceText,types_text:typesText,functions:[...found.values()]})+"\n");
+ process.stdout.write("\u001eTELL_XRAY\u001e"+JSON.stringify({source_path:sourcePath,source_text:sourceText,types_text:typesText,types_path:typesPath,functions:[...found.values()]})+"\n");
 } catch(e){process.stdout.write("\u001eTELL_XRAY\u001e"+JSON.stringify({error:(e.name||"Error")+": "+(e.message||String(e))})+"\n");}
 `
 
@@ -202,13 +208,29 @@ func InspectForeignModule(library,module,base string)(XRayImport,error){
 	if err!=nil{item.Error=err.Error();return item,err};item.RuntimeStatus,item.SourcePath,item.Exports="ready",md.SourcePath,md.Functions
 	if library=="javascript"{applyJavaScriptMetadata(&item,md.TypesText,md.SourceText)};return item,nil
 }
+func xrayMtime(path string) int64 {
+	if path == "" { return 0 }
+	info, err := os.Stat(path)
+	if err != nil { return 0 }
+	return info.ModTime().UnixNano()
+}
 func inspectXRayModule(library,module,base string)(xrayMetadata,error){
-	if base==""{base="."};var md xrayMetadata;var err error
-	if library=="javascript"{md,err=inspectJavaScriptXRay(module,base)}else{md,err=inspectPythonXRay(module,base)};if err!=nil{return xrayMetadata{},err}
-	path:=md.SourcePath;if path==""{path=module};mtime:=int64(0);if st,e:=os.Stat(path);e==nil{mtime=st.ModTime().UnixNano()}
-	key:=library+"::"+filepath.Clean(path)+"::"+fmt.Sprint(mtime)
-	xrayCache.RLock();cached,ok:=xrayCache.entries[key];xrayCache.RUnlock();if ok{return cached,nil}
-	xrayCache.Lock();xrayCache.entries[key]=md;xrayCache.Unlock();return md,nil
+	if base=="" { base="." }
+	key := library+"::"+filepath.Clean(base)+"::"+module
+	xrayCache.RLock()
+	cached,ok := xrayCache.entries[key]
+	xrayCache.RUnlock()
+	if ok && cached.sourceMtime == xrayMtime(cached.metadata.SourcePath) && cached.typesMtime == xrayMtime(cached.metadata.TypesPath) {
+		return cached.metadata,nil
+	}
+	var md xrayMetadata
+	var err error
+	if library=="javascript" { md,err=inspectJavaScriptXRay(module,base) } else { md,err=inspectPythonXRay(module,base) }
+	if err != nil { return xrayMetadata{},err }
+	xrayCache.Lock()
+	xrayCache.entries[key]=xrayCacheEntry{metadata:md,sourceMtime:xrayMtime(md.SourcePath),typesMtime:xrayMtime(md.TypesPath)}
+	xrayCache.Unlock()
+	return md,nil
 }
 func foreignExecutable(env string,candidates ...string)(string,error){if p:=strings.TrimSpace(os.Getenv(env));p!=""{return p,nil};for _,c:=range candidates{if p,e:=exec.LookPath(c);e==nil{return p,nil}};return "",fmt.Errorf("no executable found (set %s or add runtime to PATH)",env)}
 func inspectPythonXRay(module,base string)(xrayMetadata,error){
@@ -228,16 +250,24 @@ func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 }
 func applyJavaScriptMetadata(item *XRayImport,types,source string){
 	joined:=types+string(rune(10))+source
-	for _,m:=range jsFunctionRE.FindAllStringSubmatch(joined,-1){
-		name,params,ret:=m[5],m[6],strings.TrimSpace(strings.TrimPrefix(m[7],":"));doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
-		index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}};if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
-		fn:=&item.Exports[index];declared:=parseJSTypedParameters(params);if len(declared)>0{fn.Parameters=declared};if ret!=""{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(ret),"declared"}
-		for _,tag:=range jsParamDocRE.FindAllStringSubmatch(doc,-1){for p:=range fn.Parameters{if fn.Parameters[p].Name==tag[2]&&tag[1]!=""{fn.Parameters[p].Type,fn.Parameters[p].Confidence=mapJavaScriptType(tag[1]),"declared"}}}
-		if tag:=jsReturnDocRE.FindStringSubmatch(doc);len(tag)>1{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(tag[1]),"declared"}
-		if doc!=""{fn.Docstring=cleanJSDoc(doc)}
-		complete:=fn.ReturnConfidence=="declared";for _,p:=range fn.Parameters{complete=complete&&p.Confidence=="declared"};if complete{fn.Confidence="declared"}
-	}
+	matches:=jsFunctionRE.FindAllStringSubmatch(joined,-1)
+	matches=append(matches,jsVariableFunctionRE.FindAllStringSubmatch(joined,-1)...)
+	for _,m:=range matches { mergeJavaScriptSignature(item,m) }
 	sort.Slice(item.Exports,func(i,j int)bool{return item.Exports[i].Name<item.Exports[j].Name})
+}
+func mergeJavaScriptSignature(item *XRayImport,m []string) {
+	if len(m)<8 { return }
+	name,params,ret:=m[5],m[6],strings.TrimSpace(strings.TrimPrefix(m[7],":"))
+	doc:="";if m[1]!=""{doc=strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[1]),"/**"),"*/"))}
+	index:=-1;for i:=range item.Exports{if item.Exports[i].Name==name{index=i;break}}
+	if index<0{item.Exports=append(item.Exports,XRayFunction{Name:name,ReturnType:"any",ReturnConfidence:"dynamic",Confidence:"dynamic"});index=len(item.Exports)-1}
+	fn:=&item.Exports[index]
+	declared:=parseJSTypedParameters(params);if len(declared)>0{fn.Parameters=declared}
+	if ret!=""{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(ret),"declared"}
+	for _,tag:=range jsParamDocRE.FindAllStringSubmatch(doc,-1){for p:=range fn.Parameters{if fn.Parameters[p].Name==tag[2]&&tag[1]!=""{fn.Parameters[p].Type,fn.Parameters[p].Confidence=mapJavaScriptType(tag[1]),"declared"}}}
+	if tag:=jsReturnDocRE.FindStringSubmatch(doc);len(tag)>1{fn.ReturnType,fn.ReturnConfidence=mapJavaScriptType(tag[1]),"declared"}
+	if doc!=""{fn.Docstring=cleanJSDoc(doc)}
+	complete:=fn.ReturnConfidence=="declared";for _,p:=range fn.Parameters{complete=complete&&p.Confidence=="declared"};if complete{fn.Confidence="declared"}
 }
 func parseJSTypedParameters(s string)[]XRayParameter{
 	var out []XRayParameter;nameRE:=regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
