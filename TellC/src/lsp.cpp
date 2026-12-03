@@ -395,6 +395,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
                 {"capabilities", json::Object{
                                      {"textDocumentSync", json::Object{{"openClose", true}, {"change", 1}}},
                                      {"completionProvider", json::Object{}},
+                                     {"hoverProvider", true},
                                  }},
                 {"serverInfo", json::Object{{"name", "tell-lsp"}, {"version", "0.1.0"}}},
             };
@@ -417,6 +418,16 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
     }
 
 public:
+    Server() : xray_thread([this] { xray_loop(); }) {}
+    ~Server() {
+        {
+            std::lock_guard<std::mutex> guard(xray_mutex);
+            xray_stopping = true;
+        }
+        xray_condition.notify_all();
+        if (xray_thread.joinable()) xray_thread.join();
+    }
+
     int run() {
         // Allow large editor buffers while bounding the allocation from a frame header.
         constexpr size_t max_message_size = 32 * 1024 * 1024;
