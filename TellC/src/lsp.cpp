@@ -407,7 +407,56 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
         } else if (*method == "textDocument/completion") {
             json::Array items;
             for (StringRef word : keywords) items.push_back(json::Object{{"label", word}, {"kind", 14}});
+            const auto* params = message.getObject("params");
+            const auto* document = params ? params->getObject("textDocument") : nullptr;
+            const auto* position = params ? params->getObject("position") : nullptr;
+            auto uri = document ? document->getString("uri") : std::nullopt;
+            auto line_number = position ? position->getInteger("line") : std::nullopt;
+            auto character = position ? position->getInteger("character") : std::nullopt;
+            if (uri && line_number && character) {
+                auto source = documents.find(uri->str());
+                if (source != documents.end()) {
+                    std::string line = source_line(source->second, *line_number);
+                    auto alias = completion_alias(line, *character);
+                    if (alias) {
+                        ForeignAliases aliases = foreign_functions(uri->str());
+                        auto imported = aliases.find(*alias);
+                        if (imported != aliases.end()) {
+                            for (const auto& entry : imported->second)
+                                items.push_back(foreign_completion_item(entry.second));
+                        }
+                    }
+                }
+            }
             result = std::move(items);
+        } else if (*method == "textDocument/hover") {
+            const auto* params = message.getObject("params");
+            const auto* document = params ? params->getObject("textDocument") : nullptr;
+            const auto* position = params ? params->getObject("position") : nullptr;
+            auto uri = document ? document->getString("uri") : std::nullopt;
+            auto line_number = position ? position->getInteger("line") : std::nullopt;
+            auto character = position ? position->getInteger("character") : std::nullopt;
+            if (uri && line_number && character) {
+                auto source = documents.find(uri->str());
+                if (source != documents.end()) {
+                    std::string line = source_line(source->second, *line_number);
+                    auto symbol = hover_symbol(line, *character);
+                    if (symbol) {
+                        ForeignAliases aliases = foreign_functions(uri->str());
+                        auto imported = aliases.find(symbol->first);
+                        if (imported != aliases.end()) {
+                            auto function = imported->second.find(symbol->second);
+                            if (function != imported->second.end()) {
+                                std::string value = "**" + function->second.signature + "**";
+                                if (!function->second.documentation.empty())
+                                    value += StringRef::withNullAsEmpty("\n").str() + "\n" + function->second.documentation;
+                                result = json::Object{{"contents", json::Object{
+                                    {"kind", "markdown"}, {"value", value}}}};
+                            }
+                        }
+                    }
+                }
+            }
         } else if (id) {
             send(json::Object{{"jsonrpc", "2.0"}, {"id", *id},
                   {"error", json::Object{{"code", -32601}, {"message", "Method not found"}}}});
