@@ -91,6 +91,8 @@ class LanguageServerTests(unittest.TestCase):
 
 
     def test_foreign_xray_completion_and_hover(self):
+        if os.name == "nt":
+            self.skipTest("the fake tell executable in this test uses a POSIX shell script")
         with tempfile.TemporaryDirectory() as directory:
             fake_tell = Path(directory) / "tell-xray"
             fake_tell.write_text(
