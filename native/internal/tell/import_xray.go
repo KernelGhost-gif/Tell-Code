@@ -165,7 +165,7 @@ try {
  const found=new Map();const add=(n,v)=>{if(typeof v!=="function"||/^class\s/.test(Function.prototype.toString.call(v)))return;if(!found.has(n))found.set(n,{name:n,parameters:params(v),return_type:"any",return_confidence:"dynamic",confidence:"dynamic",docstring:""});};
  for(const [n,v] of Object.entries(mod||{})){add(n,v);if(n==="default"&&v&&typeof v==="object")for(const [k,x] of Object.entries(v))add(k,x);}
  let sourcePath="";try{const u=import.meta.resolve(spec);if(u.startsWith("file:"))sourcePath=fileURLToPath(u);}catch{}if(!sourcePath)sourcePath=resolved;
- const sourceText=sourcePath?read(sourcePath):"";let typesText="";
+ const sourceText=sourcePath?read(sourcePath):"";let typesText="", typesPath="";
  if(sourcePath){const d=path.dirname(sourcePath),ext=path.extname(sourcePath),stem=sourcePath.slice(0,-ext.length);
    const candidates=[stem+".d.ts",stem+".d.mts",stem+".d.cts",path.join(d,"index.d.ts")];let cur=d;
    for(let i=0;i<8;i++){const p=read(path.join(cur,"package.json"));if(p){try{const j=JSON.parse(p);if(j.types)candidates.unshift(path.resolve(cur,j.types));if(j.typings)candidates.unshift(path.resolve(cur,j.typings));}catch{}}
