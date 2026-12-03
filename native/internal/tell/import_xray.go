@@ -69,7 +69,7 @@ var (
 	xrayJSImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+javascript[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
 	xrayCallRE = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)[.]([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]`)
 	jsFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]([^)]*)[)][[:space:]]*(:[[:space:]]*[^{};]+)?`)
-	jsVariableFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*:[[:space:]]*[(]([^)]*)[)][[:space:]]*=>[[:space:]]*([^;\\n]+)`)
+	jsVariableFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*:[[:space:]]*[(]([^)]*)[)][[:space:]]*=>[[:space:]]*([^;\n]+)`)
 	jsParamDocRE = regexp.MustCompile(`@param[[:space:]]+[{]([^}]+)[}][[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	jsReturnDocRE = regexp.MustCompile(`@returns?[[:space:]]+[{]([^}]+)[}]`)
 )
@@ -285,7 +285,8 @@ func mapJavaScriptType(s string)string{
 	t:=strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(s),"| undefined"),"| null"))
 	switch strings.ToLower(t){case "number","bigint":return "number";case "string":return "text";case "boolean":return "boolean";case "void","undefined","null","never":return "nothing";case "object","record<string, unknown>","record<string, any>":return "dictionary";case "any","unknown","*":return "any"}
 	if strings.HasSuffix(t,"[]"){return "list of "+mapJavaScriptType(strings.TrimSuffix(t,"[]"))}
-	if strings.HasPrefix(t,"Promise<")||strings.HasPrefix(t,"PromiseLike<"){a,b:=strings.Index(t,"<"),strings.LastIndex(t,">");if a>=0&&b>a{return mapJavaScriptType(t[a+1:b])}}\n\tif strings.HasPrefix(t,"Array<")||strings.HasPrefix(t,"ReadonlyArray<"){a,b:=strings.Index(t,"<"),strings.LastIndex(t,">");if a>=0&&b>a{return "list of "+mapJavaScriptType(t[a+1:b])}}
+	if strings.HasPrefix(t,"Promise<")||strings.HasPrefix(t,"PromiseLike<"){a,b:=strings.Index(t,"<"),strings.LastIndex(t,">");if a>=0&&b>a{return mapJavaScriptType(t[a+1:b])}}
+	if strings.HasPrefix(t,"Array<")||strings.HasPrefix(t,"ReadonlyArray<"){a,b:=strings.Index(t,"<"),strings.LastIndex(t,">");if a>=0&&b>a{return "list of "+mapJavaScriptType(t[a+1:b])}}
 	if strings.HasPrefix(t,"Record<")||strings.HasPrefix(t,"{"){return "dictionary"};return "any"
 }
 func cleanJSDoc(s string)string{var out []string;for _,line:=range strings.FieldsFunc(s, func(r rune) bool { return r == 10 || r == 13 }){line=strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line),"*"));if line==""||strings.HasPrefix(line,"@"){continue};out=append(out,line)};return strings.TrimSpace(strings.Join(out," "))}
