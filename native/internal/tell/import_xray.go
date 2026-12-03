@@ -195,27 +195,90 @@ try {
 
 func XRaySource(source, filename string) (*XRayDocument, error) {
 	base := "."
-	if filename != "" && filename != "-" { absolute, err := filepath.Abs(filename); if err != nil { return nil,err }; base=filepath.Dir(absolute) }
-	result := &XRayDocument{Version:1,Imports:[]XRayImport{}}
-	seen:=map[string]bool{}
-	for _,raw:=range strings.FieldsFunc(source, func(r rune) bool { return r == 10 || r == 13 }) {
-		line:=strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw),"."))
-		if strings.HasPrefix(line,"#")||line=="" { continue }
-		library,module,alias:="","",""
-		if m:=xrayPythonImportRE.FindStringSubmatch(line);m!=nil {library="python";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else if m:=xrayJSImportRE.FindStringSubmatch(line);m!=nil {library="javascript";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else {continue}
-		module=strings.Trim(strings.TrimSpace(module),"\"'")
-		if alias=="" {if library=="python" {if strings.HasSuffix(strings.ToLower(module),".py") {alias=filepath.Base(strings.TrimSuffix(module,filepath.Ext(module)))} else {alias=module[strings.LastIndex(module,".")+1:]}} else {alias=defaultJavaScriptAlias(module)}}
-		key:=library+"::"+module+"::"+alias;if seen[key]{continue};seen[key]=true
-		item:=XRayImport{Alias:alias,Library:library,Module:module,RuntimeStatus:"unavailable",Exports:[]XRayFunction{}}
-		md,err:=inspectXRayModule(library,module,base)
-		if err!=nil {item.Error=err.Error()} else {item.RuntimeStatus,item.SourcePath,item.Exports="ready",md.SourcePath,md.Functions;if library=="javascript"{applyJavaScriptMetadata(&item,md.TypesText,md.SourceText)}}
-		result.Imports=append(result.Imports,item)
+	if filename != "" && filename != "-" {
+		absolute, err := filepath.Abs(filename)
+		if err != nil {
+			return nil, err
+		}
+		base = filepath.Dir(absolute)
 	}
-	sort.Slice(result.Imports,func(i,j int)bool{return result.Imports[i].Alias<result.Imports[j].Alias})
-	for i:=range result.Imports {used:=map[string]bool{};for _,m:=range xrayCallRE.FindAllStringSubmatch(source,-1){if m[1]==result.Imports[i].Alias{used[m[2]]=true}}
-		for n:=range used{result.Imports[i].UsedFunctions=append(result.Imports[i].UsedFunctions,n)};sort.Strings(result.Imports[i].UsedFunctions)
-		for j:=range result.Imports[i].Exports{result.Imports[i].Exports[j].Used=used[result.Imports[i].Exports[j].Name]}}
-	return result,nil
+	result := &XRayDocument{Version: 1, Imports: []XRayImport{}}
+	seen := map[string]bool{}
+	var code strings.Builder
+	for _, raw := range strings.Split(source, "\n") {
+		line := strings.TrimSpace(cleanLine(raw))
+		if line == "" {
+			continue
+		}
+		code.WriteString(line)
+		code.WriteByte('\n')
+		line = strings.TrimSuffix(line, ".")
+		var library, module, alias string
+		if match := xrayPythonImportRE.FindStringSubmatch(line); match != nil {
+			library, module = "python", strings.TrimSpace(match[1])
+			if left, right, ok := splitFoldOnce(module, " as "); ok {
+				module, alias = left, right
+			}
+		} else if match := xrayJSImportRE.FindStringSubmatch(line); match != nil {
+			library, module = "javascript", strings.TrimSpace(match[1])
+			if left, right, ok := splitFoldOnce(module, " as "); ok {
+				module, alias = left, right
+			}
+		} else {
+			continue
+		}
+		module = strings.Trim(strings.TrimSpace(module), "\"'")
+		if alias == "" {
+			if library == "python" {
+				if strings.HasSuffix(strings.ToLower(module), ".py") {
+					alias = filepath.Base(strings.TrimSuffix(module, filepath.Ext(module)))
+				} else {
+					alias = module[strings.LastIndex(module, ".")+1:]
+				}
+			} else {
+				alias = defaultJavaScriptAlias(module)
+			}
+		}
+		key := library + "::" + module + "::" + alias
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		item := XRayImport{
+			Alias: alias, Library: library, Module: module,
+			RuntimeStatus: "unavailable", Exports: []XRayFunction{},
+		}
+		metadata, err := inspectXRayModule(library, module, base)
+		if err != nil {
+			item.Error = err.Error()
+		} else {
+			item.RuntimeStatus, item.SourcePath, item.Exports = "ready", metadata.SourcePath, metadata.Functions
+			if library == "javascript" {
+				applyJavaScriptMetadata(&item, metadata.TypesText, metadata.SourceText)
+			}
+		}
+		result.Imports = append(result.Imports, item)
+	}
+	usedCalls := xrayCallRE.FindAllStringSubmatch(code.String(), -1)
+	sort.Slice(result.Imports, func(i, j int) bool {
+		return result.Imports[i].Alias < result.Imports[j].Alias
+	})
+	for i := range result.Imports {
+		used := map[string]bool{}
+		for _, match := range usedCalls {
+			if match[1] == result.Imports[i].Alias {
+				used[match[2]] = true
+			}
+		}
+		for name := range used {
+			result.Imports[i].UsedFunctions = append(result.Imports[i].UsedFunctions, name)
+		}
+		sort.Strings(result.Imports[i].UsedFunctions)
+		for j := range result.Imports[i].Exports {
+			result.Imports[i].Exports[j].Used = used[result.Imports[i].Exports[j].Name]
+		}
+	}
+	return result, nil
 }
 func XRayFile(filename string)(*XRayDocument,error){data,err:=os.ReadFile(filename);if err!=nil{return nil,fmt.Errorf("cannot read Tell source %q: %w",filename,err)};return XRaySource(string(data),filename)}
 func InspectForeignModule(library,module,base string)(XRayImport,error){
