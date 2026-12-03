@@ -171,8 +171,13 @@ function splitParams(s) {
 function params(fn) {
   let text=""; try{text=Function.prototype.toString.call(fn);}catch{}
   let m=text.match(/^[^(]*\(([^)]*)\)/s)||text.match(/^\s*([^=()]+?)\s*=>/s); const raw=m?(m[1]||""):"";
-  return splitParams(raw).map((p,i)=>{const def=p.includes("=");const n=p.trim().replace(/^\.\.\./,"").split(/[=:=]/,1)[0].trim();
+  const found = splitParams(raw).map((p,i)=>{const def=p.includes("=");const n=p.trim().replace(/^\.\.\./,"").split(/[=:=]/,1)[0].trim();
     return {name:/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n)?n:"arg"+i,type:"any",confidence:"dynamic",has_default:def,optional:def,default:def?p.trim().slice(p.indexOf("=")+1).trim():""};});
+  const declaredLength = Number.isInteger(fn.length) ? fn.length : 0;
+  for (let i = found.length; i < declaredLength; i++) {
+    found.push({name:"arg"+i,type:"any",confidence:"dynamic",has_default:false,optional:false,default:""});
+  }
+  return found;
 }
 try {
  const req=JSON.parse(fs.readFileSync(0,"utf8"));const cwd=path.resolve(req.base_dir||process.cwd());const spec=req.module;
