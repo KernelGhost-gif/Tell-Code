@@ -110,6 +110,13 @@ func TestXRayJavaScriptDeclarationAndJSDocMetadata(t *testing.T) {
 		"const fs = require('node:fs');",
 		"exports.average = function(values) { return values.reduce((a, b) => a + b, 0) / values.length; };",
 		"exports.dangerous = function() { fs.writeFileSync('function-was-called.marker', 'called'); };",
+		"/** Scale an input value.",
+		" * @param {number} value The input value.",
+		" * @param {number} factor The multiplier.",
+		" * @returns {number} The scaled value.",
+		" */",
+		"const scaled = (value, factor = 2) => value * factor;",
+		"exports.scaled = scaled;",
 	}, "\n")
 	writeXRayFixture(t, directory, "fixture.cjs", jsSource)
 	declarations := strings.Join([]string{
@@ -149,6 +156,14 @@ func TestXRayJavaScriptDeclarationAndJSDocMetadata(t *testing.T) {
 	}
 	if label.Parameters[0].Type != "boolean" || label.Parameters[1].Type != "text" || !label.Parameters[1].Optional {
 		t.Fatalf("TypeScript parameter metadata is incorrect: %#v", label.Parameters)
+	}
+	scaled := findXRayFunction(t, imported, "scaled")
+	if scaled.Confidence != "declared" || scaled.ReturnType != "number" || len(scaled.Parameters) != 2 {
+		t.Fatalf("JSDoc on exported arrow function was not applied: %#v", scaled)
+	}
+	if scaled.Parameters[0].Type != "number" || scaled.Parameters[1].Type != "number" ||
+		!scaled.Parameters[1].HasDefault || scaled.Parameters[1].Default != "2" {
+		t.Fatalf("JSDoc/default metadata was not merged with the runtime signature: %#v", scaled.Parameters)
 	}
 	if len(imported.UsedFunctions) != 1 || imported.UsedFunctions[0] != "average" {
 		t.Fatalf("JavaScript used function scan mismatch: %#v", imported.UsedFunctions)
