@@ -499,7 +499,15 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		moduleName = strings.TrimSpace(moduleName)
 		if _, err := newPythonModule(moduleName); err == nil {
 			if !hasAlias {
-				alias = moduleName[strings.LastIndex(moduleName, ".")+1:]
+				if strings.HasSuffix(strings.ToLower(moduleName), ".py") {
+					base := moduleName
+					if separator := strings.LastIndexAny(base, "/\\"); separator >= 0 {
+						base = base[separator+1:]
+					}
+					alias = base[:len(base)-3]
+				} else {
+					alias = moduleName[strings.LastIndex(moduleName, ".")+1:]
+				}
 			}
 			if identifier(alias) {
 				return &simpleStatement{kind: "import_python", source: moduleName, names: []string{alias}}
