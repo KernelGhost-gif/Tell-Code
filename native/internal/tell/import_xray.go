@@ -69,6 +69,7 @@ var (
 	xrayJSImportRE = regexp.MustCompile(`(?i)^use[[:space:]]+the[[:space:]]+javascript[[:space:]]+library[[:space:]]+called[[:space:]]+(.+)$`)
 	xrayCallRE = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)[.]([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]`)
 	jsFunctionRE = regexp.MustCompile(`(?s)(/\*\*.*?\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[(]([^)]*)[)][[:space:]]*(:[[:space:]]*[^{};]+)?`)
+	jsVariableFunctionRE = regexp.MustCompile(`(?s)(/\\*\\*.*?\\*/[[:space:]]*)?(export[[:space:]]+)?(declare[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*:[[:space:]]*[(]([^)]*)[)][[:space:]]*=>[[:space:]]*([^;\\n]+)`)
 	jsParamDocRE = regexp.MustCompile(`@param[[:space:]]+[{]([^}]+)[}][[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	jsReturnDocRE = regexp.MustCompile(`@returns?[[:space:]]+[{]([^}]+)[}]`)
 )
@@ -187,7 +188,7 @@ func XRaySource(source, filename string) (*XRayDocument, error) {
 		library,module,alias:="","",""
 		if m:=xrayPythonImportRE.FindStringSubmatch(line);m!=nil {library="python";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else if m:=xrayJSImportRE.FindStringSubmatch(line);m!=nil {library="javascript";module=strings.TrimSpace(m[1]);if left,right,ok:=splitFoldOnce(module," as ");ok{module,alias=left,right}} else {continue}
 		module=strings.Trim(strings.TrimSpace(module),"\"'")
-		if alias=="" {if library=="python" {alias=module[strings.LastIndex(module,".")+1:]} else {alias=defaultJavaScriptAlias(module)}}
+		if alias=="" {if library=="python" {if strings.HasSuffix(strings.ToLower(module),".py") {alias=filepath.Base(strings.TrimSuffix(module,filepath.Ext(module)))} else {alias=module[strings.LastIndex(module,".")+1:]}} else {alias=defaultJavaScriptAlias(module)}}
 		key:=library+"::"+module+"::"+alias;if seen[key]{continue};seen[key]=true
 		item:=XRayImport{Alias:alias,Library:library,Module:module,RuntimeStatus:"unavailable",Exports:[]XRayFunction{}}
 		md,err:=inspectXRayModule(library,module,base)
