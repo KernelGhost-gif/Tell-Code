@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$ROOT/releases" "$OUT"
 
-VERSION="$(sed -n 's/^__version__ = "\\([^"]*\\)"/\\1/p' "$ROOT/tell/__init__.py")"
+VERSION="$(awk -F'"' '/^__version__ = / {print $2; exit}' "$ROOT/tell/__init__.py")"
 if [[ -z "$VERSION" ]]; then
   echo "Could not read Tell version from tell/__init__.py" >&2
   exit 1
