@@ -20,4 +20,4 @@ Every tape opens a real Bash shell, types the commands on screen, and runs the r
 12. **Contributing** — The validation and test commands used before a change is submitted.
 13. **License** — The repository's MIT license and third-party notices.
 
-The MP4 masters target **2560 × 1440 at 60 fps**. Each README GIF preview is derived from its matching MP4 using FFmpeg. Run `./scripts/record-demos.sh` on Linux with Go, Docker and FFmpeg to rebuild the videos. Preflight validates the native build and all Tell programs used in the recordings before VHS captures them.
+The MP4 masters target **2560 × 1440 at 25 fps**. Each README GIF preview is derived from its matching MP4 using FFmpeg. Run `./scripts/record-demos.sh` on Linux with Go, Docker and FFmpeg to rebuild the videos. Preflight validates the native build and all Tell programs used in the recordings before VHS captures them.

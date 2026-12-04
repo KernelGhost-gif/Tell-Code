@@ -28,7 +28,7 @@
     <img src="assets/demos/01-code-should-explain-itself.gif" alt="A real first run: native version and the hello-world program." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/01-code-should-explain-itself.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/01-code-should-explain-itself.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Tell is a programming language built around one simple idea: **make everyday code read more like clear instructions without giving up the structure of a real language.**
@@ -57,7 +57,7 @@ Tell is not an AI prompt interpreter, a pseudocode renderer, or a wrapper around
     <img src="assets/demos/02-why-tell.gif" alt="Sentence-shaped source code followed by its actual runtime output." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/02-why-tell.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/02-why-tell.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 - **Readable by design.** Statements such as `Let total be 0.` and `For each item in items:` put intent close to the code.
@@ -73,7 +73,7 @@ Tell is not an AI prompt interpreter, a pseudocode renderer, or a wrapper around
     <img src="assets/demos/03-quick-start.gif" alt="Version check, source validation and running a first program." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/03-quick-start.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/03-quick-start.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 ### 1. Get the native executable
@@ -135,7 +135,7 @@ tell test hello-world
     <img src="assets/demos/04-the-language.gif" alt="The language-core example and a real recursive Tell function." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/04-the-language.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/04-the-language.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Tell keeps common operations approachable while allowing familiar symbols in expressions.
@@ -188,7 +188,7 @@ Explore [more examples](examples/) or read the [language specification](docs/LAN
     <img src="assets/demos/05-what-you-get.gif" alt="Functions, collections, modules and object-oriented examples executing." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/05-what-you-get.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/05-what-you-get.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 | Area | Available today |
@@ -212,7 +212,7 @@ See [Collections](docs/COLLECTIONS.md), [Objects and Classes](docs/OBJECTS_AND_C
     <img src="assets/demos/06-how-it-works.gif" alt="Interpreter execution, AOT bytecode compilation and the native JIT." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/06-how-it-works.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/06-how-it-works.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 The Go runtime is the primary implementation. The execution options are deliberately different:
@@ -253,7 +253,7 @@ The host runtimes and packages must already be installed. Calls cross a JSON bou
     <img src="assets/demos/07-the-wider-tell-toolchain.gif" alt="The native Go runtime, TellC, Tell Studio and the compatibility runtime." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/07-the-wider-tell-toolchain.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/07-the-wider-tell-toolchain.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 The repository contains several related projects. They have different maturity levels and language boundaries.
@@ -283,7 +283,7 @@ The Python implementation remains as a deprecated compatibility path. New langua
     <img src="assets/demos/08-examples-worth-opening.gif" alt="A sequence of checked-in Tell examples run by the native CLI." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/08-examples-worth-opening.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/08-examples-worth-opening.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 | Example | Demonstrates |
@@ -306,7 +306,7 @@ The Python implementation remains as a deprecated compatibility path. New langua
     <img src="assets/demos/09-documentation.gif" alt="The actual language specification, execution-engine guide and CLI docs." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/09-documentation.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/09-documentation.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 | Guide | Description |
@@ -331,7 +331,7 @@ The Python implementation remains as a deprecated compatibility path. New langua
     <img src="assets/demos/10-build-and-test.gif" alt="Go package tests, vet checks and Tell source tests." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/10-build-and-test.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/10-build-and-test.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Install Go 1.22 or newer to build the native runtime:
@@ -372,7 +372,7 @@ cd .. && python -m unittest discover -s tests -v
     <img src="assets/demos/11-project-status.gif" alt="Repository history, engineering audit and current native runtime version." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/11-project-status.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/11-project-status.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Tell is actively evolving. The current focus is improving grammar and cross-runtime conformance, expanding the bytecode VM, growing the JIT's supported subset, and developing TellC and Tell Studio.
@@ -388,7 +388,7 @@ Tell is an interpreter, **not a sandbox**. Programs and foreign modules run with
     <img src="assets/demos/12-contributing.gif" alt="The validation and test commands used before a change is submitted." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/12-contributing.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/12-contributing.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Language ideas, examples, bug reports, documentation improvements and code contributions are welcome.
@@ -415,7 +415,7 @@ Open an [issue](https://github.com/KernelGhost-gif/Tell-Code/issues) or submit a
     <img src="assets/demos/13-license.gif" alt="The repository's MIT license and third-party notices." width="100%">
   </a>
 </p>
-<p align="right"><sub><a href="assets/demos/13-license.mp4">Watch this section's real demo · MP4 · 1440p · 60 fps</a></sub></p>
+<p align="right"><sub><a href="assets/demos/13-license.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
 Tell is released under the [MIT License](LICENSE).

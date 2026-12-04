@@ -49,7 +49,7 @@ jobs:
       - name: Upload MP4 masters and GIF previews
         uses: actions/upload-artifact@v4
         with:
-          name: tell-readme-demos-1440p-60fps
+          name: tell-readme-demos-1440p-25fps
           path: |
             assets/demos/*.mp4
             assets/demos/*.gif

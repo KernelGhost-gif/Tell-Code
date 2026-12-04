@@ -122,8 +122,8 @@ for mp4 in "$OUT"/*.mp4; do
     echo "Unexpected dimensions for $name.mp4: $dimensions" >&2
     exit 1
   fi
-  if [[ "$rate" != "60/1" ]]; then
-    echo "Unexpected frame rate for $name.mp4: $rate" >&2
+  if [[ "$rate" != "25/1" ]]; then
+    echo "Unexpected average frame rate for $name.mp4: $rate (expected 25/1)" >&2
     exit 1
   fi
   test -s "$mp4"
