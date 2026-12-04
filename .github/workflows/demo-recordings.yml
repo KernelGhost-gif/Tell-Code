@@ -1,0 +1,62 @@
+name: Record live Tell demos
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native/**"
+      - "examples/**"
+      - "demos/**"
+      - "scripts/record-demos.sh"
+      - ".github/workflows/demo-recordings.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tell-live-demos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Build, validate and record the real runtime
+        run: ./scripts/record-demos.sh
+
+      - name: Upload video masters and previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: tell-live-demos-1440p
+          path: |
+            assets/demos/*.mp4
+            assets/demos/*.gif
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Commit generated demo media to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/demos/*.mp4 assets/demos/*.gif
+          if git diff --cached --quiet; then
+            echo "Demo media is already up to date."
+          else
+            git commit -m "docs: add verified 1440p Tell runtime demos"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
