@@ -117,7 +117,7 @@ for mp4 in "$OUT"/*.mp4; do
     -filter_complex "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=112:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
     -loop 0 "$OUT/$name.gif"
   dimensions="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$mp4")"
-  rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
+  rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
   if [[ "$dimensions" != "2560x1440" ]]; then
     echo "Unexpected dimensions for $name.mp4: $dimensions" >&2
     exit 1
