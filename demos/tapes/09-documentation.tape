@@ -1,4 +1,4 @@
-Output assets/demos/04-native-jit.mp4
+Output assets/demos/09-documentation.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
@@ -20,6 +20,15 @@ Type "clear"
 Enter
 Show
 
-Type "./releases/tell-linux-amd64 --typed --engine jit --jit-stats native/examples/jit-numeric.tell"
+Type "find docs -maxdepth 1 -type f -name '*.md' -printf '%f\\n' | sort"
 Enter
-Sleep 5s
+Sleep 2s
+Type "sed -n '1,46p' docs/LANGUAGE_SPECIFICATION.md"
+Enter
+Sleep 2s
+Type "sed -n '1,42p' docs/EXECUTION_ENGINES.md"
+Enter
+Sleep 2s
+Type "sed -n '1,38p' docs/CLI_REFERENCE.md"
+Enter
+Sleep 2s

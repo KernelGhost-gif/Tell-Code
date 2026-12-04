@@ -1,4 +1,4 @@
-Output assets/demos/03-interactive-repl.mp4
+Output assets/demos/03-quick-start.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
@@ -20,21 +20,15 @@ Type "clear"
 Enter
 Show
 
-Type "./releases/tell-linux-amd64 repl"
-Enter
-Sleep 1s
-Type `Let developer be "Ada".`
-Enter
-Sleep 1s
-Type `Say "Hello, {developer}.".`
+Type "./releases/tell-linux-amd64 --version"
 Enter
 Sleep 2s
-Type "6 * 7"
+Type "./releases/tell-linux-amd64 check examples/hello.tell"
 Enter
 Sleep 2s
-Type ":help"
+Type "./releases/tell-linux-amd64 examples/hello.tell"
 Enter
 Sleep 2s
-Type ":exit"
+Type "./releases/tell-linux-amd64 test examples"
 Enter
-Sleep 1s
+Sleep 2s

@@ -1,11 +1,18 @@
-name: Record live Tell demos
+name: Record README section demos
 
 on:
   push:
     branches: [main]
     paths:
+      - "README.md"
       - "native/**"
       - "examples/**"
+      - "docs/**"
+      - "TellC/**"
+      - "studio/**"
+      - "tell/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.txt"
       - "demos/**"
       - "scripts/record-demos.sh"
       - ".github/workflows/demo-recordings.yml"
@@ -15,13 +22,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: tell-live-demos-${{ github.ref }}
+  group: tell-readme-section-demos-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -36,27 +43,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Build, validate and record the real runtime
+      - name: Build, validate and record all 13 real section demos
         run: ./scripts/record-demos.sh
 
-      - name: Upload video masters and previews
+      - name: Upload MP4 masters and GIF previews
         uses: actions/upload-artifact@v4
         with:
-          name: tell-live-demos-1440p
+          name: tell-readme-demos-1440p-60fps
           path: |
             assets/demos/*.mp4
             assets/demos/*.gif
           if-no-files-found: error
           retention-days: 30
 
-      - name: Commit generated demo media to main
+      - name: Commit generated section videos and previews
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/demos/*.mp4 assets/demos/*.gif
+          git add -A assets/demos
           if git diff --cached --quiet; then
             echo "Demo media is already up to date."
           else
-            git commit -m "docs: add verified 1440p Tell runtime demos"
+            git commit -m "docs: add one live 1440p video per README section"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

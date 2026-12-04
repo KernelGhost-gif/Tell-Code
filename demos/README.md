@@ -1,12 +1,23 @@
-# Live Tell demos
+# README section recordings
 
-The `.tape` files in this directory are executable VHS recordings, not pre-rendered terminal artwork. They type commands into a real shell and invoke the native Tell Go executable built from this checkout.
+There is one real MP4 recording for each of the 13 main sections in the repository README. Each clip is placed directly below its matching heading; the layout is vertical, not a table.
 
-The recording workflow first runs the native Go test suite, builds `releases/tell-linux-amd64`, and smoke-tests every behavior shown in the clips. It then records four sessions:
+Every tape opens a real Bash shell, types the commands on screen, and runs the repository's native Tell executable or inspects the actual checked-in documentation and source files. No terminal output is drawn, composited, or fabricated.
 
-- **First run:** native version, hello-world and the language feature example.
-- **Development loop:** source checking, Tell source tests, AOT bytecode compilation and bytecode execution.
-- **Interactive REPL:** persistent variables, string interpolation, expression evaluation and built-in help.
-- **Native JIT:** typed Tell code executed by the Linux x86-64 JIT backend with runtime statistics.
+## Recordings
 
-The MP4 masters are rendered at 2560 × 1440 and 60 fps. README GIF previews are derived from those MP4 recordings. Re-record with `./scripts/record-demos.sh` on a Linux x86-64 machine with Go, Docker and FFmpeg installed.
+1. **Code should explain itself** — A real first run: native version and the hello-world program.
+2. **Why Tell?** — Sentence-shaped source code followed by its actual runtime output.
+3. **Quick start** — Version check, source validation and running a first program.
+4. **The language** — The language-core example and a real recursive Tell function.
+5. **What you get** — Functions, collections, modules and object-oriented examples executing.
+6. **How it works** — Interpreter execution, AOT bytecode compilation and the native JIT.
+7. **The wider Tell toolchain** — The native Go runtime, TellC, Tell Studio and the compatibility runtime.
+8. **Examples worth opening** — A sequence of checked-in Tell examples run by the native CLI.
+9. **Documentation** — The actual language specification, execution-engine guide and CLI docs.
+10. **Build and test** — Go package tests, vet checks and Tell source tests.
+11. **Project status** — Repository history, engineering audit and current native runtime version.
+12. **Contributing** — The validation and test commands used before a change is submitted.
+13. **License** — The repository's MIT license and third-party notices.
+
+The MP4 masters target **2560 × 1440 at 60 fps**. Each README GIF preview is derived from its matching MP4 using FFmpeg. Run `./scripts/record-demos.sh` on Linux with Go, Docker and FFmpeg to rebuild the videos. Preflight validates the native build and all Tell programs used in the recordings before VHS captures them.

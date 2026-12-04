@@ -1,4 +1,4 @@
-Output assets/demos/02-development-loop.mp4
+Output assets/demos/06-how-it-works.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
@@ -20,15 +20,15 @@ Type "clear"
 Enter
 Show
 
-Type "./releases/tell-linux-amd64 check examples/features.tell"
+Type "./releases/tell-linux-amd64 examples/factorial.tell"
 Enter
 Sleep 2s
-Type "./releases/tell-linux-amd64 test examples"
-Enter
-Sleep 3s
 Type "./releases/tell-linux-amd64 build native/examples/native-typed.tell --output /tmp/tell-factorial.tbc"
 Enter
 Sleep 2s
 Type "./releases/tell-linux-amd64 /tmp/tell-factorial.tbc"
 Enter
-Sleep 3s
+Sleep 2s
+Type "./releases/tell-linux-amd64 --typed --engine jit --jit-stats native/examples/jit-numeric.tell"
+Enter
+Sleep 2s

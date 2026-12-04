@@ -1,4 +1,4 @@
-Output assets/demos/01-first-run.mp4
+Output assets/demos/11-project-status.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
@@ -20,12 +20,15 @@ Type "clear"
 Enter
 Show
 
+Type "git log -1 --oneline"
+Enter
+Sleep 2s
+Type "grep -n '^## ' docs/ENGINEERING_AUDIT.md"
+Enter
+Sleep 2s
+Type "sed -n '1,48p' docs/ENGINEERING_AUDIT.md"
+Enter
+Sleep 2s
 Type "./releases/tell-linux-amd64 --version"
 Enter
 Sleep 2s
-Type "./releases/tell-linux-amd64 examples/hello.tell"
-Enter
-Sleep 3s
-Type "./releases/tell-linux-amd64 examples/features.tell"
-Enter
-Sleep 5s
