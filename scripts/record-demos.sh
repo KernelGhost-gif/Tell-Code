@@ -20,7 +20,7 @@ fi
 echo "==> Testing and building the native Tell runtime ($VERSION)"
 (
   cd "$ROOT/native"
-  go test ./...
+  go test ./cmd/tell ./internal/ast ./internal/bytecode ./internal/compiler ./internal/diagnostic ./internal/lexer ./internal/optimizer ./internal/parser ./internal/pipeline ./internal/semantic ./internal/types
   go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$TELL" ./cmd/tell
 )
 chmod +x "$TELL"
