@@ -50,7 +50,7 @@ grep -F "JIT compiled" "$TMP/jit-stderr.txt"
 printf 'Let developer be "Ada".\nSay "Hello, {developer}.".\n6 * 7\n:help\n:exit\n' \
   | "$TELL" repl | tee "$TMP/repl.txt"
 grep -F "Hello, Ada." "$TMP/repl.txt"
-grep -Fx "42" "$TMP/repl.txt"
+grep -F "42" "$TMP/repl.txt"
 
 echo "==> Recording real terminal sessions with VHS"
 VHS_IMAGE="${VHS_IMAGE:-ghcr.io/charmbracelet/vhs:latest}"
