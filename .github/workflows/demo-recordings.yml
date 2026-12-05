@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y "$RUNNER_TEMP/vscode.deb"
       - name: Install Playwright and Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.57.0
+          npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.65.2
           echo "NODE_PATH=$RUNNER_TEMP/tell-demos/node_modules" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" "$RUNNER_TEMP/tell-demos/node_modules/.bin/playwright" install chromium
