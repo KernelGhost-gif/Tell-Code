@@ -1,23 +1,25 @@
 # README section recordings
 
-There is one real MP4 recording for each of the 13 main sections in the repository README. Each clip is placed directly below its matching heading; the layout is vertical, not a table.
+Each main README heading has its own MP4 and matching GIF preview. Recordings now use the interface that best demonstrates each subject instead of presenting every section as a terminal session.
 
-Every tape opens a real Bash shell, types the commands on screen, and runs the repository's native Tell executable or inspects the actual checked-in documentation and source files. No terminal output is drawn, composited, or fabricated.
+| README section | Recording style | What appears |
+|---|---|---|
+| Code should explain itself | VS Code + integrated terminal | Checked-in hello program in the editor, then native runtime execution |
+| Why Tell? | Browser | The real README explanation and actual hello.tell source |
+| Quick start | Terminal | Version check, source validation, first run and source tests |
+| The language | VS Code + integrated terminal | Real language examples in the editor and native runtime output |
+| What you get | Browser | The repository's collections, objects and standard-library documentation |
+| How it works | Browser | Architecture, execution engines and grammar reference |
+| The wider Tell toolchain | Browser | Actual Tell Studio and TellC project documentation and native source tree |
+| Examples worth opening | Browser | The checked-in examples directory and real Tell source files |
+| Documentation | Browser | Documentation directory, language specification and CLI reference |
+| Build and test | Terminal | Native Go package tests, vet checks and Tell source tests |
+| Project status | Browser | Real GitHub Actions workflow pages and commit history |
+| Contributing | Browser | Repository issue tracker, pull requests and engineering audit |
+| License | Browser | Checked-in MIT license and third-party notices |
 
-## Recordings
+The VS Code clips are captured from desktop sessions with real source files open and the native executable invoked in the integrated terminal. Browser clips are recorded from Chromium while navigating the repository's actual GitHub pages; they are not mock web-app screens. The two terminal clips use VHS to type and execute real commands.
 
-1. **Code should explain itself** — A real first run: native version and the hello-world program.
-2. **Why Tell?** — Sentence-shaped source code followed by its actual runtime output.
-3. **Quick start** — Version check, source validation and running a first program.
-4. **The language** — The language-core example and a real recursive Tell function.
-5. **What you get** — Functions, collections, modules and object-oriented examples executing.
-6. **How it works** — Interpreter execution, AOT bytecode compilation and the native JIT.
-7. **The wider Tell toolchain** — The native Go runtime, TellC, Tell Studio and the compatibility runtime.
-8. **Examples worth opening** — A sequence of checked-in Tell examples run by the native CLI.
-9. **Documentation** — The actual language specification, execution-engine guide and CLI docs.
-10. **Build and test** — Go package tests, vet checks and Tell source tests.
-11. **Project status** — Repository history, engineering audit and current native runtime version.
-12. **Contributing** — The validation and test commands used before a change is submitted.
-13. **License** — The repository's MIT license and third-party notices.
+All MP4 masters target **2560 × 1440 at 25 fps**. GIF previews are generated from the matching MP4s. The workflow validates the Tell runtime and example programs before capture, then verifies the dimensions and frame rate of all 13 outputs.
 
-The MP4 masters target **2560 × 1440 at 25 fps**. Each README GIF preview is derived from its matching MP4 using FFmpeg. Run `./scripts/record-demos.sh` on Linux with Go, Docker and FFmpeg to rebuild the videos. Preflight validates the native build and all Tell programs used in the recordings before VHS captures them.
+To rebuild the recordings on Linux, install Go, Docker, FFmpeg, VS Code, Xvfb, xdotool, wmctrl, Node.js and Playwright Chromium, then run **./scripts/record-demos.sh**.
