@@ -20,7 +20,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: tell-readme-section-demos-\${{ github.ref }}
+  group: tell-readme-section-demos-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   record:
@@ -69,5 +69,5 @@ jobs:
             echo "Demo media is already up to date."
           else
             git commit -m "docs: record real editor and browser section demos"
-            git push origin "HEAD:\${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

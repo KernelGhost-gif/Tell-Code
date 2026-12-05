@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 TELL="$ROOT/releases/tell-linux-amd64"
 OUT="$ROOT/assets/demos"
@@ -15,8 +15,8 @@ echo "==> Building and testing native Tell runtime ($VERSION)"
 (
   cd native
   PACKAGES=(./cmd/tell ./internal/ast ./internal/bytecode ./internal/compiler ./internal/diagnostic ./internal/lexer ./internal/optimizer ./internal/parser ./internal/pipeline ./internal/semantic ./internal/types)
-  go test "\${PACKAGES[@]}"
-  go vet "\${PACKAGES[@]}"
+  go test "${PACKAGES[@]}"
+  go vet "${PACKAGES[@]}"
   go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$TELL" ./cmd/tell
 )
 chmod +x "$TELL"
@@ -24,8 +24,8 @@ chmod +x "$TELL"
 "$TELL" --version | tee "$TMP/version.txt"
 grep -F "Tell $VERSION" "$TMP/version.txt"
 programs=(examples/hello.tell examples/features.tell examples/language-core.tell examples/factorial.tell examples/sets.tell examples/tuples.tell examples/modules.tell examples/compiled-objects.tell)
-for source in "\${programs[@]}"; do
-  label="$(basename "\${source%.tell}")"
+for source in "${programs[@]}"; do
+  label="$(basename "${source%.tell}")"
   "$TELL" "$source" > "$TMP/$label.out"
   test -s "$TMP/$label.out"
   printf 'PASS %s\n' "$source"
@@ -57,7 +57,7 @@ test -s LICENSE
 test -s THIRD_PARTY_NOTICES.txt
 
 echo "==> Recording the two command-line sections with VHS"
-VHS_IMAGE="\${VHS_IMAGE:-ghcr.io/charmbracelet/vhs:latest}"
+VHS_IMAGE="${VHS_IMAGE:-ghcr.io/charmbracelet/vhs:latest}"
 docker pull "$VHS_IMAGE"
 for name in 03-quick-start 10-build-and-test; do
   docker run --rm -v "$ROOT:/vhs" -w /vhs "$VHS_IMAGE" "demos/tapes/$name.tape"
@@ -77,7 +77,7 @@ if [[ "$actual" != "$expected" ]]; then
   exit 1
 fi
 for mp4 in "$OUT"/*.mp4; do
-  name="$(basename "\${mp4%.mp4}")"
+  name="$(basename "${mp4%.mp4}")"
   ffmpeg -hide_banner -loglevel error -y -i "$mp4" \
     -filter_complex "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=112:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
     -loop 0 "$OUT/$name.gif"
