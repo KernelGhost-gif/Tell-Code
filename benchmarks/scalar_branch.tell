@@ -1,0 +1,10 @@
+let number i be 0
+let number state be 17
+while i < 1000000:
+    set state to state + 104729
+    if state > 500000:
+        set state to state - 499979
+    end if
+    set i to i + 1
+end while
+say state

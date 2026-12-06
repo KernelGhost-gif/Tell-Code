@@ -14,16 +14,28 @@
 #endif
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <functional>
+#include <limits>
 #include <map>
 #include <set>
 
 namespace tell {
 namespace {
 struct Value { llvm::Value* value; std::string type; bool slot = false; bool constant = false; };
+struct ModuleGlobal {
+    Value binding;
+    llvm::GlobalVariable* initialized;
+};
 struct Routine {
     const Stmt* syntax;
     llvm::Function* function;
     bool is_private;
+};
+
+struct ImportedName {
+    std::string module;
+    std::string member;
 };
 
 struct Field {
@@ -53,9 +65,61 @@ class Generator {
     std::map<std::string, Object> objects;
     std::map<std::string, Routine> functions;
     std::map<std::string, const Stmt*> foreign_functions;
+    std::map<std::string, ModuleGlobal> module_globals;
+    std::map<std::string, std::string> imported_modules;
+    std::map<std::string, ImportedName> imported_names;
     Value receiver{nullptr, ""};
     std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loops;
+    size_t body_depth = 0;
     bool is_list(const std::string& type) { return type.rfind("list of ", 0) == 0; }
+    bool is_set(const std::string& type) { return type.rfind("set of ", 0) == 0; }
+    bool is_tuple(const std::string& type) { return type.rfind("tuple of (", 0) == 0; }
+
+    std::vector<std::string> tuple_types(const std::string& type) {
+        std::vector<std::string> types;
+        size_t start = 10;
+        int depth = 0;
+        for (size_t i = start; i + 1 < type.size(); ++i) {
+            if (type[i] == '(') ++depth;
+            if (type[i] == ')') --depth;
+            if (type[i] == ',' && depth == 0) {
+                types.push_back(type.substr(start, i - start));
+                start = ++i + 1;
+            }
+        }
+        if (start + 1 < type.size()) types.push_back(type.substr(start, type.size() - start - 1));
+        return types;
+    }
+
+    llvm::StructType* tuple_layout(const std::vector<std::string>& types, Location loc) {
+        std::vector<llvm::Type*> fields;
+        for (const auto& type : types) fields.push_back(llvm_type(type, loc));
+        return llvm::StructType::get(context, fields);
+    }
+
+    Value tuple_value(const std::vector<Value>& values, Location loc) {
+        std::vector<std::string> types;
+        std::string type = "tuple of (";
+        for (const auto& value : values) {
+            if (value.type == "void") fail(loc, "tuple element cannot be void");
+            if (!types.empty()) type += ", ";
+            types.push_back(value.type);
+            type += value.type;
+        }
+        auto layout = tuple_layout(types, loc);
+        auto null = llvm::ConstantPointerNull::get(ir.getPtrTy());
+        auto size = values.empty() ? ir.getInt64(1) :
+            ir.CreatePtrToInt(ir.CreateGEP(layout, null, ir.getInt64(1)), ir.getInt64Ty());
+        auto storage = allocate(size);
+        for (size_t i = 0; i < values.size(); ++i)
+            ir.CreateStore(values[i].value, ir.CreateStructGEP(layout, storage, i));
+        return {storage, type + ")"};
+    }
+
+    Value tuple_item(Value tuple, const std::vector<std::string>& types, size_t index, Location loc) {
+        auto slot = ir.CreateStructGEP(tuple_layout(types, loc), tuple.value, index);
+        return {ir.CreateLoad(llvm_type(types[index], loc), slot), types[index]};
+    }
     llvm::StructType* list_layout() { return llvm::StructType::get(context, {ir.getInt64Ty(), ir.getPtrTy(), ir.getInt64Ty()}); }
     static constexpr llvm::StringLiteral hashmap_prefix = "hashmap of ";
     bool is_hashmap(const std::string& type) { return llvm::StringRef(type).starts_with(hashmap_prefix); }
@@ -269,7 +333,8 @@ class Generator {
 
 
     llvm::Type* llvm_type(const std::string& type, Location loc) {
-        if (is_list(type)) { llvm_type(type.substr(8), loc); return ir.getPtrTy(); }
+        if (is_list(type) || is_set(type)) { llvm_type(type.substr(is_set(type) ? 7 : 8), loc); return ir.getPtrTy(); }
+        if (is_tuple(type)) { tuple_layout(tuple_types(type), loc); return ir.getPtrTy(); }
         if (is_hashmap(type)) { llvm_type(hashmap_types(type).second, loc); return ir.getPtrTy(); }
         if (type == "text" || objects.count(type)) return ir.getPtrTy();
         if (type == "number") return ir.getInt64Ty();
@@ -307,14 +372,189 @@ class Generator {
             if (name == "self") return receiver;
             if (objects.at(receiver.type).fields.count(name)) return field(receiver, name, loc);
         }
+        auto imported = imported_names.find(name);
+        if (imported != imported_names.end()) {
+            if (imported->second.module == "math" && is_math_constant(imported->second.member))
+                return math_constant(imported->second.member, loc);
+            fail(loc, "imported function '" + name + "' can only be called");
+        }
+        auto global = module_globals.find(name);
+        if (global != module_globals.end()) {
+            auto binding = checked_global(global->second, name);
+            binding.value = ir.CreateLoad(llvm_type(binding.type, loc), binding.value);
+            binding.slot = false;
+            return binding;
+        }
         fail(loc, "unknown variable '" + name + "'");
     }
 
-    Value call(const Expr& expr) {
+    Value checked_global(const ModuleGlobal& global, const std::string& name) {
+        auto initialized = ir.CreateLoad(ir.getInt1Ty(), global.initialized);
+        raise_if(ir.CreateNot(initialized), "module variable '" + name.substr(name.rfind('.') + 1) +
+                 "' used before initialization");
+        return global.binding;
+    }
+
+    Value assignment_slot(const std::string& name, Location loc) {
+        auto local = variables.find(name);
+        auto global = module_globals.find(name);
+        if (local == variables.end() && global == module_globals.end())
+            fail(loc, "unknown variable '" + name + "'");
+        auto binding = local != variables.end() ? local->second : global->second.binding;
+        auto label = global == module_globals.end() ? name : name.substr(name.rfind('.') + 1);
+        if (binding.constant) fail(loc, "cannot assign to constant '" + label + "'");
+        if (!binding.slot) fail(loc, "cannot assign to loop variable '" + label + "'");
+        return local != variables.end() ? binding : checked_global(global->second, name);
+    }
+
+    bool is_math_constant(const std::string& name) const {
+        return name == "pi" || name == "e" || name == "tau" || name == "inf" || name == "nan";
+    }
+
+    bool is_math_function(const std::string& name) const {
+        static const std::set<std::string> functions = {
+            "sqrt", "fabs", "floor", "ceil", "trunc", "fmod", "remainder",
+            "exp", "expm1", "log", "log1p", "log2", "log10", "pow",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot",
+            "degrees", "radians", "copysign", "erf", "erfc", "gamma", "lgamma",
+            "isfinite", "isinf", "isnan", "isclose"
+        };
+        return functions.count(name) != 0;
+    }
+
+    void validate_math_member(const std::string& name, Location loc) {
+        if (!is_math_constant(name) && !is_math_function(name))
+            fail(loc, "module 'math' has no member '" + name + "'");
+    }
+
+    Value math_constant(const std::string& name, Location loc) {
+        double value;
+        if (name == "pi") value = 3.14159265358979323846264338327950288;
+        else if (name == "e") value = 2.71828182845904523536028747135266250;
+        else if (name == "tau") value = 6.28318530717958647692528676655900576;
+        else if (name == "inf") value = std::numeric_limits<double>::infinity();
+        else if (name == "nan") value = std::numeric_limits<double>::quiet_NaN();
+        else fail(loc, "module 'math' has no member '" + name + "'");
+        return {llvm::ConstantFP::get(ir.getDoubleTy(), value), "decimal"};
+    }
+
+    llvm::Value* math_argument(const Expr& argument) {
+        auto value = expression(argument);
+        if (value.type == "decimal") return value.value;
+        if (value.type == "number") return ir.CreateSIToFP(value.value, ir.getDoubleTy());
+        fail(argument.location, "math functions require number or decimal arguments, got '" + value.type + "'");
+    }
+
+    llvm::Value* math_call(const std::string& name, const std::vector<llvm::Value*>& args) {
+        auto signature = llvm::FunctionType::get(ir.getDoubleTy(),
+            std::vector<llvm::Type*>(args.size(), ir.getDoubleTy()), false);
+        return ir.CreateCall(module.getOrInsertFunction(name, signature), args);
+    }
+
+    Value call_math(const Expr& expr, const std::string& name) {
+        validate_math_member(name, expr.location);
+        if (is_math_constant(name)) fail(expr.location, "math constant '" + name + "' is not callable");
+        const auto count = expr.children.size() - 1;
+        auto require_arity = [&](size_t minimum, size_t maximum) {
+            if (count < minimum || count > maximum)
+                fail(expr.location, "math." + name + " received the wrong number of arguments");
+        };
+        std::vector<llvm::Value*> args;
+        args.reserve(count);
+        for (size_t i = 1; i < expr.children.size(); ++i)
+            args.push_back(math_argument(*expr.children[i]));
+
+        if (name == "isnan" || name == "isinf" || name == "isfinite") {
+            require_arity(1, 1);
+            auto nan = ir.CreateFCmpUNO(args[0], args[0]);
+            auto infinity = llvm::ConstantFP::getInfinity(ir.getDoubleTy());
+            auto positive_infinity = ir.CreateFCmpOEQ(args[0], infinity);
+            auto negative_infinity = ir.CreateFCmpOEQ(args[0], ir.CreateFNeg(infinity));
+            auto infinite = ir.CreateOr(positive_infinity, negative_infinity);
+            if (name == "isnan") return {nan, "bool"};
+            if (name == "isinf") return {infinite, "bool"};
+            return {ir.CreateNot(ir.CreateOr(nan, infinite)), "bool"};
+        }
+        if (name == "isclose") {
+            require_arity(2, 4);
+            if (count < 3) args.push_back(llvm::ConstantFP::get(ir.getDoubleTy(), 1e-9));
+            if (count < 4) args.push_back(llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            auto negative_relative = ir.CreateFCmpOLT(args[2], llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            auto negative_absolute = ir.CreateFCmpOLT(args[3], llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            raise_if(ir.CreateOr(negative_relative, negative_absolute), "math.isclose tolerances must be non-negative");
+            auto fabs_type = llvm::FunctionType::get(ir.getDoubleTy(), {ir.getDoubleTy()}, false);
+            auto fabs_fn = module.getOrInsertFunction("fabs", fabs_type);
+            auto difference = ir.CreateCall(fabs_fn, {ir.CreateFSub(args[0], args[1])});
+            auto left_abs = ir.CreateCall(fabs_fn, {args[0]});
+            auto right_abs = ir.CreateCall(fabs_fn, {args[1]});
+            auto fmax_type = llvm::FunctionType::get(ir.getDoubleTy(), {ir.getDoubleTy(), ir.getDoubleTy()}, false);
+            auto scale = ir.CreateCall(module.getOrInsertFunction("fmax", fmax_type), {left_abs, right_abs});
+            auto relative_limit = ir.CreateFMul(args[2], scale);
+            auto limit = ir.CreateSelect(ir.CreateFCmpOGT(args[3], relative_limit), args[3], relative_limit);
+            auto equal = ir.CreateFCmpOEQ(args[0], args[1]);
+            return {ir.CreateOr(equal, ir.CreateFCmpOLE(difference, limit)), "bool"};
+        }
+        if (name == "floor" || name == "ceil" || name == "trunc") {
+            require_arity(1, 1);
+            auto rounded = math_call(name, args);
+            auto minimum = llvm::ConstantFP::get(ir.getDoubleTy(), -9223372036854775808.0);
+            auto maximum_exclusive = llvm::ConstantFP::get(ir.getDoubleTy(), 9223372036854775808.0);
+            auto invalid = ir.CreateOr(ir.CreateFCmpUNO(rounded, rounded),
+                ir.CreateOr(ir.CreateFCmpOLT(rounded, minimum), ir.CreateFCmpOGE(rounded, maximum_exclusive)));
+            raise_if(invalid, "math." + name + " result is outside the Tell number range");
+            return {ir.CreateFPToSI(rounded, ir.getInt64Ty()), "number"};
+        }
+        if (name == "degrees" || name == "radians") {
+            require_arity(1, 1);
+            auto factor = name == "degrees" ? 180.0 / 3.14159265358979323846264338327950288
+                                              : 3.14159265358979323846264338327950288 / 180.0;
+            return {ir.CreateFMul(args[0], llvm::ConstantFP::get(ir.getDoubleTy(), factor)), "decimal"};
+        }
+
+        static const std::map<std::string, std::string> unary = {
+            {"sqrt", "sqrt"}, {"fabs", "fabs"}, {"exp", "exp"}, {"expm1", "expm1"},
+            {"log", "log"}, {"log1p", "log1p"}, {"log2", "log2"}, {"log10", "log10"},
+            {"sin", "sin"}, {"cos", "cos"}, {"tan", "tan"}, {"asin", "asin"},
+            {"acos", "acos"}, {"atan", "atan"}, {"sinh", "sinh"}, {"cosh", "cosh"},
+            {"tanh", "tanh"}, {"asinh", "asinh"}, {"acosh", "acosh"}, {"atanh", "atanh"},
+            {"erf", "erf"}, {"erfc", "erfc"}, {"gamma", "tgamma"}, {"lgamma", "lgamma"}
+        };
+        static const std::map<std::string, std::string> binary = {
+            {"fmod", "fmod"}, {"remainder", "remainder"}, {"pow", "pow"},
+            {"atan2", "atan2"}, {"hypot", "hypot"}, {"copysign", "copysign"}
+        };
+        auto unary_function = unary.find(name);
+        if (unary_function != unary.end()) {
+            if (name == "log") require_arity(1, 2);
+            else require_arity(1, 1);
+            if (name == "log" && count == 2) {
+                auto numerator = math_call("log", {args[0]});
+                auto denominator = math_call("log", {args[1]});
+                return {ir.CreateFDiv(numerator, denominator), "decimal"};
+            }
+            return {math_call(unary_function->second, {args[0]}), "decimal"};
+        }
+        auto binary_function = binary.find(name);
+        if (binary_function != binary.end()) {
+            require_arity(2, 2);
+            return {math_call(binary_function->second, args), "decimal"};
+        }
+        fail(expr.location, "unsupported math function '" + name + "'");
+    }
+
+    Value call(const Expr& expr, const std::string& expected) {
         const auto& callee = *expr.children[0];
         const Routine* routine = nullptr;
         std::vector<llvm::Value*> args;
         if (callee.kind == Expr::Kind::Member) {
+            const auto& base = *callee.children[0];
+            auto standard_module = base.kind == Expr::Kind::Name ? imported_modules.find(base.value) : imported_modules.end();
+            if (standard_module != imported_modules.end() && !variables.count(base.value)) {
+                if (standard_module->second != "math")
+                    fail(callee.location, "standard library module '" + standard_module->second + "' is not supported");
+                return call_math(expr, callee.value);
+            }
             auto object = expression(*callee.children[0]);
             auto owner = objects.find(object.type);
             if (owner == objects.end()) fail(callee.location, "method calls require an object");
@@ -330,13 +570,22 @@ class Generator {
                 if (expr.children.size() != 2) fail(expr.location, "len requires one argument");
                 auto collection = expression(*expr.children[1]);
                 if (is_hashmap(collection.type)) return {hashmaps.length(collection.value), "number"};
-                if (!is_list(collection.type)) fail(expr.location, "len requires a list, vector, or hashmap");
+                if (is_tuple(collection.type)) return {ir.getInt64(tuple_types(collection.type).size()), "number"};
+                if (!is_list(collection.type) && !is_set(collection.type)) fail(expr.location, "len requires a list, tuple, set, or hashmap");
                 return {ir.CreateLoad(ir.getInt64Ty(), ir.CreateStructGEP(list_layout(), collection.value, 0)), "number"};
             }
+            if (callee.value == "set" || callee.value == "union" || callee.value == "intersection" ||
+                callee.value == "difference" || callee.value == "first" || callee.value == "last" ||
+                callee.value == "reversed" || callee.value == "enumerate")
+                return collection_call(expr, callee.value, expected);
+            if (callee.value == "map" || callee.value == "filter" || callee.value == "reduce")
+                return transform_list(expr, callee.value);
             if (callee.value == "input") return builtin_input(expr);
             if (callee.value == "read_file" || callee.value == "write_file" || callee.value == "append_file") return builtin_file(expr, callee.value);
             if (callee.value == "number" || callee.value == "decimal") return builtin_number(expr, callee.value);
             if (variables.count(callee.value))
+                fail(callee.location, "variable '" + callee.value + "' is not callable");
+            if (module_globals.count(callee.value))
                 fail(callee.location, "variable '" + callee.value + "' is not callable");
             if (receiver.value) {
                 auto& methods = objects.at(receiver.type).methods;
@@ -344,6 +593,13 @@ class Generator {
                 if (method != methods.end()) {
                     routine = &method->second;
                     args.push_back(receiver.value);
+                }
+            }
+            if (!routine) {
+                auto imported = imported_names.find(callee.value);
+                if (imported != imported_names.end()) {
+                    if (imported->second.module == "math") return call_math(expr, imported->second.member);
+                    fail(callee.location, "standard library module '" + imported->second.module + "' is not supported");
                 }
             }
             if (!routine) {
@@ -432,6 +688,20 @@ class Generator {
             auto strcmp_fn = module.getOrInsertFunction("strcmp", signature);
             return ir.CreateICmpEQ(ir.CreateCall(strcmp_fn, {lhs.value, rhs.value}), ir.getInt32(0));
         }
+        if (is_tuple(lhs.type)) {
+            auto types = tuple_types(lhs.type);
+            llvm::Value* equal = ir.getTrue();
+            for (size_t i = 0; i < types.size(); ++i)
+                equal = ir.CreateAnd(equal, equal_values(tuple_item(lhs, types, i, loc), tuple_item(rhs, types, i, loc), loc));
+            return equal;
+        }
+        if (is_set(lhs.type)) {
+            auto length = list_length(lhs);
+            auto index = find_index(length, [&](llvm::Value* i) {
+                return ir.CreateNot(sequence_contains(rhs, list_item(lhs, i, lhs.type.substr(7), loc), loc));
+            });
+            return ir.CreateAnd(ir.CreateICmpEQ(index, length), ir.CreateICmpEQ(length, list_length(rhs)));
+        }
         if (lhs.type == "decimal") return ir.CreateFCmpOEQ(lhs.value, rhs.value);
         return ir.CreateICmpEQ(lhs.value, rhs.value);
     }
@@ -448,6 +718,12 @@ class Generator {
 
     llvm::Value* hashmap_key(Value key) {
         if (key.type == "text") return ir.CreatePtrToInt(key.value, ir.getInt64Ty());
+        if (key.type == "decimal") {
+            raise_if(ir.CreateFCmpUNO(key.value, key.value), "NaN cannot be a hashmap key");
+            auto zero = llvm::ConstantFP::get(ir.getDoubleTy(), 0);
+            auto bits = ir.CreateBitCast(key.value, ir.getInt64Ty());
+            return ir.CreateSelect(ir.CreateFCmpOEQ(key.value, zero), ir.getInt64(0), bits);
+        }
         return ir.CreateZExtOrTrunc(key.value, ir.getInt64Ty());
     }
 
@@ -481,8 +757,8 @@ class Generator {
             const auto& value_expr = *expr.children[i + 1];
             auto key = expression(key_expr);
             if (key_type.empty()) {
-                if (key.type != "text" && key.type != "number" && key.type != "bool")
-                    fail(key_expr.location, "hashmap key type must be text, number, or bool");
+                if (key.type != "text" && key.type != "number" && key.type != "bool" && key.type != "decimal")
+                    fail(key_expr.location, "hashmap key type must be text, number, bool, or decimal");
                 key_type = key.type;
             }
             require_type(key, key_type, key_expr.location);
@@ -493,6 +769,358 @@ class Generator {
             hashmap_store(table, key, value);
         }
         return {table, hashmap_prefix.str() + key_type + " to " + value_type};
+    }
+
+    llvm::Value* list_length(Value list) {
+        return ir.CreateLoad(ir.getInt64Ty(), ir.CreateStructGEP(list_layout(), list.value, 0));
+    }
+
+    Value list_item(Value list, llvm::Value* index, const std::string& type, Location loc) {
+        auto data = ir.CreateLoad(ir.getPtrTy(), ir.CreateStructGEP(list_layout(), list.value, 1));
+        auto element = llvm_type(type, loc);
+        return {ir.CreateLoad(element, ir.CreateGEP(element, data, index)), type};
+    }
+
+    // Emit a loop whose callback returns true to stop at the current index.
+    llvm::Value* find_index(llvm::Value* length, const std::function<llvm::Value*(llvm::Value*)>& stop) {
+        auto start = ir.GetInsertBlock();
+        auto fn = start->getParent();
+        auto check = llvm::BasicBlock::Create(context, "scan.check", fn);
+        auto body = llvm::BasicBlock::Create(context, "scan.body", fn);
+        auto next = llvm::BasicBlock::Create(context, "scan.next", fn);
+        auto done = llvm::BasicBlock::Create(context, "scan.end", fn);
+        ir.CreateBr(check);
+        ir.SetInsertPoint(check);
+        auto index = ir.CreatePHI(ir.getInt64Ty(), 2);
+        index->addIncoming(ir.getInt64(0), start);
+        ir.CreateCondBr(ir.CreateICmpULT(index, length), body, done);
+        ir.SetInsertPoint(body);
+        auto found = stop(index);
+        ir.CreateCondBr(found, done, next);
+        ir.SetInsertPoint(next);
+        auto increment = ir.CreateAdd(index, ir.getInt64(1));
+        ir.CreateBr(check);
+        index->addIncoming(increment, next);
+        ir.SetInsertPoint(done);
+        return index;
+    }
+
+    llvm::Value* sequence_contains(Value list, Value value, Location loc) {
+        auto type = list.type.substr(is_set(list.type) ? 7 : 8);
+        require_type(value, type, loc);
+        auto length = list_length(list);
+        auto index = find_index(length, [&](llvm::Value* i) {
+            return equal_values(list_item(list, i, type, loc), value, loc);
+        });
+        return ir.CreateICmpULT(index, length);
+    }
+
+    void append_item(Value list, Value value, Location loc) {
+        auto layout = list_layout();
+        auto length_ptr = ir.CreateStructGEP(layout, list.value, 0);
+        auto data_ptr = ir.CreateStructGEP(layout, list.value, 1);
+        auto capacity_ptr = ir.CreateStructGEP(layout, list.value, 2);
+        auto length = ir.CreateLoad(ir.getInt64Ty(), length_ptr);
+        auto element_type = llvm_type(value.type, loc);
+        auto null = llvm::ConstantPointerNull::get(ir.getPtrTy());
+        auto element_size = ir.CreatePtrToInt(ir.CreateGEP(element_type, null, ir.getInt64(1)), ir.getInt64Ty());
+        auto fn = ir.GetInsertBlock()->getParent();
+        auto capacity = ir.CreateLoad(ir.getInt64Ty(), capacity_ptr);
+        auto grow = llvm::BasicBlock::Create(context, "list.grow", fn);
+        auto ready = llvm::BasicBlock::Create(context, "list.ready", fn);
+        ir.CreateCondBr(ir.CreateICmpEQ(length, capacity), grow, ready);
+        ir.SetInsertPoint(grow);
+        auto max_capacity = ir.CreateUDiv(ir.getInt64(INT64_MAX), element_size);
+        raise_if(ir.CreateICmpUGT(capacity, ir.CreateUDiv(max_capacity, ir.getInt64(2))), "list too large");
+        auto new_capacity = ir.CreateMul(capacity, ir.getInt64(2));
+        auto data = ir.CreateLoad(ir.getPtrTy(), data_ptr);
+        auto signature = llvm::FunctionType::get(ir.getPtrTy(), {ir.getPtrTy(), ir.getInt64Ty()}, false);
+        auto resized = ir.CreateCall(module.getOrInsertFunction("realloc", signature), {data, ir.CreateMul(new_capacity, element_size)});
+        raise_if(ir.CreateIsNull(resized), "cannot grow list");
+        ir.CreateStore(resized, data_ptr);
+        ir.CreateStore(new_capacity, capacity_ptr);
+        ir.CreateBr(ready);
+        ir.SetInsertPoint(ready);
+        auto current = ir.CreateLoad(ir.getPtrTy(), data_ptr);
+        ir.CreateStore(value.value, ir.CreateGEP(element_type, current, length));
+        ir.CreateStore(ir.CreateAdd(length, ir.getInt64(1)), length_ptr);
+    }
+
+    void insert_set(Value set, Value value, Location loc) {
+        auto found = sequence_contains(set, value, loc);
+        auto fn = ir.GetInsertBlock()->getParent();
+        auto insert = llvm::BasicBlock::Create(context, "set.insert", fn);
+        auto done = llvm::BasicBlock::Create(context, "set.end", fn);
+        ir.CreateCondBr(found, done, insert);
+        ir.SetInsertPoint(insert);
+        append_item(set, value, loc);
+        ir.CreateBr(done);
+        ir.SetInsertPoint(done);
+    }
+
+    std::vector<Value> unpack(Value sequence, size_t count, Location loc) {
+        std::vector<Value> values;
+        if (is_tuple(sequence.type)) {
+            auto types = tuple_types(sequence.type);
+            if (types.size() != count) fail(loc, "destructuring arity mismatch");
+            for (size_t i = 0; i < count; ++i) values.push_back(tuple_item(sequence, types, i, loc));
+        } else if (is_list(sequence.type)) {
+            raise_if(ir.CreateICmpNE(list_length(sequence), ir.getInt64(count)), "destructuring arity mismatch");
+            for (size_t i = 0; i < count; ++i)
+                values.push_back(list_item(sequence, ir.getInt64(i), sequence.type.substr(8), loc));
+        } else fail(loc, "destructuring requires a list or tuple");
+        return values;
+    }
+
+    void bind_names(const Stmt& stmt, const std::vector<Value>& values, bool loop = false) {
+        std::set<std::string> unique;
+        std::vector<Value> destinations;
+        for (size_t i = 0; i < values.size(); ++i) {
+            const auto& name = stmt.names[i];
+            if (!unique.insert(name).second || name == "self") fail(stmt.location, "invalid or duplicate variable '" + name + "'");
+            auto it = variables.find(name);
+            if (stmt.kind == Stmt::Kind::Set) {
+                auto binding = assignment_slot(name, stmt.location);
+                require_type(values[i], binding.type, stmt.location);
+                destinations.push_back(binding);
+            } else if (it != variables.end()) fail(stmt.location, "invalid or duplicate variable '" + name + "'");
+        }
+        for (size_t i = 0; i < values.size(); ++i) {
+            const auto& name = stmt.names[i];
+            const auto& value = values[i];
+            if (stmt.kind == Stmt::Kind::Set) ir.CreateStore(value.value, destinations[i].value);
+            else if (loop) variables.emplace(name, value);
+            else {
+                auto slot = entry_alloca(llvm_type(value.type, stmt.location));
+                ir.CreateStore(value.value, slot);
+                variables.emplace(name, Value{slot, value.type, true, stmt.constant});
+            }
+        }
+    }
+
+    int64_t constant_index(Value value, Location loc) {
+        require_type(value, "number", loc);
+        auto index = llvm::dyn_cast<llvm::ConstantInt>(value.value);
+        if (!index) fail(loc, "tuple indexes and slice bounds must be constant integers");
+        return index->getSExtValue();
+    }
+
+    Value slice(Value sequence, const Expr& expr) {
+        bool tuple = is_tuple(sequence.type);
+        if (!tuple && !is_list(sequence.type)) fail(expr.location, "slicing requires a list or tuple");
+        auto types = tuple ? tuple_types(sequence.type) : std::vector<std::string>{};
+        llvm::Value* bounds[3]{};
+        for (size_t i = 0; i < 3; ++i) {
+            if (const auto& child = expr.children[i + 1]) {
+                auto value = expression(*child);
+                require_type(value, "number", child->location);
+                bounds[i] = tuple ? ir.getInt64(constant_index(value, child->location)) : value.value;
+            }
+        }
+        // Bounds may call functions that resize the source list.
+        llvm::Value* length = tuple ? static_cast<llvm::Value*>(ir.getInt64(types.size())) : list_length(sequence);
+        auto zero = ir.getInt64(0);
+        auto one = ir.getInt64(1);
+        auto minus_one = ir.getInt64(-1);
+        auto step = bounds[2] ? bounds[2] : one;
+        if (tuple && llvm::cast<llvm::ConstantInt>(step)->isZero()) fail(expr.location, "slice step cannot be zero");
+        if (!tuple) raise_if(ir.CreateICmpEQ(step, zero), "slice step cannot be zero");
+        auto backwards = ir.CreateICmpSLT(step, zero);
+        auto lower = ir.CreateSelect(backwards, minus_one, zero);
+        auto upper = ir.CreateSelect(backwards, ir.CreateSub(length, one), length);
+        auto normalize = [&](llvm::Value* bound) {
+            auto shifted = ir.CreateSelect(ir.CreateICmpSLT(bound, zero), ir.CreateAdd(bound, length), bound);
+            auto clamped = ir.CreateSelect(ir.CreateICmpSLT(shifted, lower), lower, shifted);
+            return ir.CreateSelect(ir.CreateICmpSGT(clamped, upper), upper, clamped);
+        };
+        auto start = bounds[0] ? normalize(bounds[0]) : ir.CreateSelect(backwards, upper, lower);
+        auto stop = bounds[1] ? normalize(bounds[1]) : ir.CreateSelect(backwards, lower, upper);
+        auto distance = ir.CreateSelect(backwards, ir.CreateSub(start, stop), ir.CreateSub(stop, start));
+        auto magnitude = ir.CreateSelect(backwards, ir.CreateNeg(step), step);
+        auto count = ir.CreateSelect(ir.CreateICmpSGT(distance, zero),
+            ir.CreateAdd(ir.CreateUDiv(ir.CreateSub(distance, one), magnitude), one), zero);
+        if (tuple) {
+            std::vector<Value> values;
+            auto n = llvm::cast<llvm::ConstantInt>(count)->getZExtValue();
+            auto index = llvm::cast<llvm::ConstantInt>(start)->getZExtValue();
+            auto increment = llvm::cast<llvm::ConstantInt>(step)->getZExtValue();
+            for (uint64_t i = 0; i < n; ++i, index += increment)
+                values.push_back(tuple_item(sequence, types, index, expr.location));
+            return tuple_value(values, expr.location);
+        }
+        auto type = sequence.type.substr(8);
+        auto element = llvm_type(type, expr.location);
+        auto storage = allocate_list(element, count);
+        auto data = storage.second;
+        find_index(count, [&](llvm::Value* index) {
+            auto offset = ir.CreateAdd(start, ir.CreateMul(index, step));
+            auto value = list_item(sequence, offset, type, expr.location);
+            ir.CreateStore(value.value, ir.CreateGEP(element, data, index));
+            return ir.getFalse();
+        });
+        return {storage.first, sequence.type};
+    }
+
+    Value transform_list(const Expr& expr, const std::string& operation) {
+        bool reduce = operation == "reduce";
+        if (expr.children.size() != (reduce ? 4u : 3u))
+            fail(expr.location, operation + " requires a function, a list" + (reduce ? ", and an initial value" : ""));
+        const auto& callback = *expr.children[1];
+        auto routine = functions.find(callback.value);
+        if (callback.kind != Expr::Kind::Name || routine == functions.end() || variables.count(callback.value))
+            fail(callback.location, "expected a named TellC function");
+        auto source = expression(*expr.children[2]);
+        if (!is_list(source.type)) fail(expr.children[2]->location, operation + " requires a list");
+        auto element = source.type.substr(8);
+        const auto& signature = *routine->second.syntax;
+        if (signature.parameters.size() != (reduce ? 2u : 1u) ||
+            signature.parameters.back().type != element)
+            fail(callback.location, "callback parameters do not match the list element type");
+        if (operation == "filter" && signature.return_type != "bool")
+            fail(callback.location, "filter callback must return bool");
+        if (signature.return_type == "void") fail(callback.location, "callback must return a value");
+
+        auto output = operation == "map" ? signature.return_type : element;
+        auto output_type = llvm_type(output, expr.location);
+        llvm::AllocaInst* accumulator = nullptr;
+        if (reduce) {
+            auto initial = expression(*expr.children[3], signature.return_type);
+            require_type(initial, signature.return_type, expr.children[3]->location);
+            if (signature.parameters.front().type != initial.type)
+                fail(callback.location, "reduce callback must take and return the accumulator type");
+            output_type = llvm_type(initial.type, expr.location);
+            accumulator = entry_alloca(output_type);
+            ir.CreateStore(initial.value, accumulator);
+        }
+        auto length = list_length(source);
+        auto input_type = llvm_type(element, expr.location);
+        auto snapshot_storage = allocate_list(input_type, length);
+        auto snapshot = snapshot_storage.first;
+        auto snapshot_data = snapshot_storage.second;
+        auto input_data = ir.CreateLoad(ir.getPtrTy(), ir.CreateStructGEP(list_layout(), source.value, 1));
+        auto bytes = ir.CreatePtrToInt(ir.CreateGEP(input_type, llvm::ConstantPointerNull::get(ir.getPtrTy()), length),
+                                       ir.getInt64Ty());
+        ir.CreateMemCpy(snapshot_data, llvm::MaybeAlign(), input_data, llvm::MaybeAlign(), bytes);
+        Value result{nullptr, "list of " + output};
+        if (!reduce) result.value = allocate_list(output_type, ir.getInt64(0)).first;
+        find_index(length, [&](llvm::Value* index) {
+            auto item = list_item({snapshot, source.type}, index, element, expr.location);
+            std::vector<llvm::Value*> args;
+            if (reduce) args.push_back(ir.CreateLoad(output_type, accumulator));
+            args.push_back(item.value);
+            auto value = ir.CreateCall(routine->second.function, args);
+            check_pending_error();
+            if (reduce) ir.CreateStore(value, accumulator);
+            else if (operation == "map") append_item(result, {value, output}, expr.location);
+            else {
+                auto fn = ir.GetInsertBlock()->getParent();
+                auto keep = llvm::BasicBlock::Create(context, "filter.keep", fn);
+                auto next = llvm::BasicBlock::Create(context, "filter.next", fn);
+                ir.CreateCondBr(value, keep, next);
+                ir.SetInsertPoint(keep);
+                append_item(result, item, expr.location);
+                ir.CreateBr(next);
+                ir.SetInsertPoint(next);
+            }
+            return ir.getFalse();
+        });
+        if (reduce) return {ir.CreateLoad(output_type, accumulator), signature.return_type};
+        return result;
+    }
+
+    Value collection_call(const Expr& expr, const std::string& name, const std::string& expected) {
+        auto argc = expr.children.size() - 1;
+        if (name == "set") {
+            if (argc > 1) fail(expr.location, "set takes zero or one argument");
+            auto type = is_set(expected) ? expected.substr(7) : "";
+            if (!argc) {
+                if (type.empty()) fail(expr.location, "empty set requires an explicit set type");
+                return {allocate_list(llvm_type(type, expr.location), ir.getInt64(0)).first, expected};
+            }
+            auto source = expression(*expr.children[1], type.empty() ? "" : "list of " + type);
+            if (!is_list(source.type) && !is_set(source.type)) fail(expr.location, "set requires a list or set");
+            auto element = source.type.substr(is_set(source.type) ? 7 : 8);
+            if (!type.empty() && type != element) fail(expr.location, "set element type mismatch");
+            Value result{allocate_list(llvm_type(element, expr.location), ir.getInt64(0)).first, "set of " + element};
+            find_index(list_length(source), [&](llvm::Value* index) {
+                insert_set(result, list_item(source, index, element, expr.location), expr.location);
+                return ir.getFalse();
+            });
+            return result;
+        }
+        if (name == "union" || name == "intersection" || name == "difference") {
+            if (argc != 2) fail(expr.location, name + " requires two sets");
+            auto left = expression(*expr.children[1], expected);
+            auto right = expression(*expr.children[2], left.type);
+            if (!is_set(left.type)) fail(expr.location, name + " requires two sets");
+            require_type(right, left.type, expr.location);
+            auto type = left.type.substr(7);
+            Value result{allocate_list(llvm_type(type, expr.location), ir.getInt64(0)).first, left.type};
+            find_index(list_length(left), [&](llvm::Value* i) {
+                auto item = list_item(left, i, type, expr.location);
+                if (name == "union") append_item(result, item, expr.location);
+                else {
+                    auto found = sequence_contains(right, item, expr.location);
+                    auto fn = ir.GetInsertBlock()->getParent();
+                    auto insert = llvm::BasicBlock::Create(context, "set.keep", fn);
+                    auto next = llvm::BasicBlock::Create(context, "set.skip", fn);
+                    ir.CreateCondBr(name == "intersection" ? found : ir.CreateNot(found), insert, next);
+                    ir.SetInsertPoint(insert);
+                    append_item(result, item, expr.location);
+                    ir.CreateBr(next);
+                    ir.SetInsertPoint(next);
+                }
+                return ir.getFalse();
+            });
+            if (name == "union") {
+                find_index(list_length(right), [&](llvm::Value* i) {
+                    insert_set(result, list_item(right, i, type, expr.location), expr.location);
+                    return ir.getFalse();
+                });
+            }
+            return result;
+        }
+        if (argc != 1) fail(expr.location, name + " requires one collection");
+        auto source = expression(*expr.children[1]);
+        if (name == "enumerate") {
+            if (!is_list(source.type)) fail(expr.location, "enumerate requires a list");
+            auto type = source.type.substr(8);
+            auto length = list_length(source);
+            auto storage = allocate_list(ir.getPtrTy(), length);
+            find_index(length, [&](llvm::Value* index) {
+                auto pair = tuple_value({{index, "number"}, list_item(source, index, type, expr.location)}, expr.location);
+                ir.CreateStore(pair.value, ir.CreateGEP(ir.getPtrTy(), storage.second, index));
+                return ir.getFalse();
+            });
+            return {storage.first, "list of tuple of (number, " + type + ")"};
+        }
+        if (is_tuple(source.type)) {
+            auto types = tuple_types(source.type);
+            if (name == "reversed") {
+                std::vector<Value> values;
+                for (size_t i = types.size(); i > 0; --i)
+                    values.push_back(tuple_item(source, types, i - 1, expr.location));
+                return tuple_value(values, expr.location);
+            }
+            if (types.empty()) fail(expr.location, name + " requires a nonempty tuple");
+            return tuple_item(source, types, name == "first" ? 0 : types.size() - 1, expr.location);
+        }
+        if (!is_list(source.type)) fail(expr.location, name + " requires a list or tuple");
+        auto type = source.type.substr(8);
+        auto length = list_length(source);
+        if (name != "reversed") {
+            raise_if(ir.CreateICmpEQ(length, ir.getInt64(0)), "collection is empty");
+            return list_item(source, name == "first" ? ir.getInt64(0) : ir.CreateSub(length, ir.getInt64(1)), type, expr.location);
+        }
+        auto element = llvm_type(type, expr.location);
+        auto storage = allocate_list(element, length);
+        auto data = storage.second;
+        find_index(length, [&](llvm::Value* index) {
+            auto offset = ir.CreateSub(ir.CreateSub(length, ir.getInt64(1)), index);
+            ir.CreateStore(list_item(source, offset, type, expr.location).value, ir.CreateGEP(element, data, index));
+            return ir.getFalse();
+        });
+        return {storage.first, source.type};
     }
 
     Value expression(const tell::Expr& e, const std::string& expected = "") {
@@ -525,10 +1153,49 @@ class Generator {
                 ir.CreateStore(values[i].value, ir.CreateGEP(element_type, data, ir.getInt64(i)));
             return {header, "list of " + element};
         }
+        if (e.kind == K::Tuple) {
+            auto types = is_tuple(expected) ? tuple_types(expected) : std::vector<std::string>{};
+            if (is_tuple(expected) && types.size() != e.children.size()) fail(e.location, "tuple arity mismatch");
+            std::vector<Value> values;
+            for (size_t i = 0; i < e.children.size(); ++i)
+                values.push_back(expression(*e.children[i], types.empty() ? "" : types[i]));
+            return tuple_value(values, e.location);
+        }
+        if (e.kind == K::Set) {
+            auto type = is_set(expected) ? expected.substr(7) : "";
+            Value set{nullptr, ""};
+            for (const auto& item : e.children) {
+                auto value = expression(*item, type);
+                if (!set.value) {
+                    if (value.type == "void") fail(item->location, "set element cannot be void");
+                    if (type.empty()) type = value.type;
+                    set = {allocate_list(llvm_type(type, e.location), ir.getInt64(0)).first, "set of " + type};
+                }
+                insert_set(set, value, item->location);
+            }
+            return set;
+        }
         if (e.kind == K::Hashmap) return hashmap_literal(e, expected);
         if (e.kind == K::Index) {
             auto collection = expression(*e.children[0]);
             auto index = expression(*e.children[1]);
+            if (is_tuple(collection.type)) {
+                auto types = tuple_types(collection.type);
+                require_type(index, "number", e.children[1]->location);
+                if (!llvm::isa<llvm::ConstantInt>(index.value) && !types.empty() &&
+                    std::all_of(types.begin(), types.end(), [&](const auto& type) { return type == types.front(); })) {
+                    auto length = ir.getInt64(types.size());
+                    auto offset = ir.CreateSelect(ir.CreateICmpSLT(index.value, ir.getInt64(0)),
+                                                  ir.CreateAdd(index.value, length), index.value);
+                    raise_if(ir.CreateICmpUGE(offset, length), "tuple index out of bounds");
+                    auto element = llvm_type(types.front(), e.location);
+                    return {ir.CreateLoad(element, ir.CreateGEP(element, collection.value, offset)), types.front()};
+                }
+                auto i = constant_index(index, e.children[1]->location);
+                if (i < 0) i += static_cast<int64_t>(types.size());
+                if (i < 0 || static_cast<size_t>(i) >= types.size()) fail(e.location, "tuple index out of bounds");
+                return tuple_item(collection, types, i, e.location);
+            }
             if (is_hashmap(collection.type)) {
                 auto [key_type, value_type] = hashmap_types(collection.type);
                 require_type(index, key_type, e.children[1]->location);
@@ -540,8 +1207,20 @@ class Generator {
             return {ir.CreateLoad(llvm_type(address.type, e.location), address.value), address.type};
         }
         if (e.kind == K::Name) return lookup(e.value, e.location);
-        if (e.kind == K::Member) return field(expression(*e.children[0]), e.value, e.location);
-        if (e.kind == K::Call) return call(e);
+        if (e.kind == K::Member) {
+            const auto& base = *e.children[0];
+            auto standard_module = base.kind == K::Name ? imported_modules.find(base.value) : imported_modules.end();
+            if (standard_module != imported_modules.end() && !variables.count(base.value)) {
+                if (standard_module->second != "math")
+                    fail(e.location, "standard library module '" + standard_module->second + "' is not supported");
+                validate_math_member(e.value, e.location);
+                if (is_math_constant(e.value)) return math_constant(e.value, e.location);
+                fail(e.location, "math function '" + e.value + "' can only be called");
+            }
+            return field(expression(*e.children[0]), e.value, e.location);
+        }
+        if (e.kind == K::Call) return call(e, expected);
+        if (e.kind == K::Slice) return slice(expression(*e.children[0]), e);
         auto check_bitwise_range = [&](llvm::Value* value) {
             auto low = ir.CreateICmpSLT(value, ir.getInt64(-9007199254740991LL));
             auto high = ir.CreateICmpSGT(value, ir.getInt64(9007199254740991LL));
@@ -594,7 +1273,16 @@ class Generator {
             }
             auto rhs = expression(*e.children[1]);
             if (op == "in") {
-                if (!is_hashmap(rhs.type)) fail(e.children[1]->location, "'in' requires a hashmap on the right");
+                if (is_list(rhs.type) || is_set(rhs.type)) return {sequence_contains(rhs, lhs, e.location), "bool"};
+                if (is_tuple(rhs.type)) {
+                    auto types = tuple_types(rhs.type);
+                    llvm::Value* found = ir.getFalse();
+                    for (size_t i = 0; i < types.size(); ++i) {
+                        if (lhs.type == types[i]) found = ir.CreateOr(found, equal_values(lhs, tuple_item(rhs, types, i, e.location), e.location));
+                    }
+                    return {found, "bool"};
+                }
+                if (!is_hashmap(rhs.type)) fail(e.children[1]->location, "'in' requires a list, tuple, set, or hashmap on the right");
                 auto key_type = hashmap_types(rhs.type).first;
                 require_type(lhs, key_type, e.children[0]->location);
                 auto entry = hashmaps.find(rhs.value, hashmap_key(lhs), key_type == "text");
@@ -636,7 +1324,28 @@ class Generator {
         fail(e.location,"expression is not yet supported by the executable backend");
     }
     void print_value(Value v, Location loc) {
-        if(v.type=="text") ir.CreateCall(printf_fn,{text("%s"),v.value});
+        auto literal = [&](const char* value) { ir.CreateCall(printf_fn, {text("%s"), text(value)}); };
+        if (is_tuple(v.type)) {
+            auto types = tuple_types(v.type);
+            literal("(");
+            for (size_t i = 0; i < types.size(); ++i) {
+                if (i) literal(", ");
+                print_value(tuple_item(v, types, i, loc), loc);
+            }
+            if (types.size() == 1) literal(",");
+            literal(")");
+        } else if (is_list(v.type) || is_set(v.type)) {
+            auto set = is_set(v.type);
+            auto type = v.type.substr(set ? 7 : 8);
+            literal(set ? "set([" : "[");
+            find_index(list_length(v), [&](llvm::Value* i) {
+                auto sep = ir.CreateSelect(ir.CreateICmpEQ(i, ir.getInt64(0)), text(""), text(", "));
+                ir.CreateCall(printf_fn, {text("%s"), sep});
+                print_value(list_item(v, i, type, loc), loc);
+                return ir.getFalse();
+            });
+            literal(set ? "])" : "]");
+        } else if(v.type=="text") ir.CreateCall(printf_fn,{text("%s"),v.value});
         else if(v.type=="number") ir.CreateCall(printf_fn,{text("%lld"),v.value});
         else if(v.type=="decimal") ir.CreateCall(printf_fn,{text("%g"),v.value});
         else if(v.type=="bool") ir.CreateCall(printf_fn,{text("%s"),ir.CreateSelect(v.value,text("true"),text("false"))});
@@ -672,21 +1381,76 @@ class Generator {
     }
 
     void declare(const Program& program) {
+        static const std::set<std::string> reserved_import_names = {
+            "self", "text", "number", "decimal", "bool", "void", "hashmap",
+            "len", "set", "union", "intersection", "difference", "first", "last",
+            "reversed", "enumerate", "map", "filter", "reduce", "input",
+            "read_file", "write_file", "append_file", "keys"
+        };
+        for (const auto& stmt : program.statements) {
+            if (stmt.kind != Stmt::Kind::Import) continue;
+            if (stmt.import_local_file)
+                fail(stmt.location, "local Tell imports must be resolved before code generation");
+            if (stmt.import_module != "math")
+                fail(stmt.location, "standard library module '" + stmt.import_module + "' is not available in TellC");
+            if (stmt.imported_names.empty()) {
+                if (stmt.import_alias.empty() || reserved_import_names.count(stmt.import_alias) ||
+                    imported_names.count(stmt.import_alias))
+                    fail(stmt.location, "invalid or duplicate import alias '" + stmt.import_alias + "'");
+                auto existing = imported_modules.find(stmt.import_alias);
+                if (existing != imported_modules.end()) {
+                    if (existing->second != stmt.import_module)
+                        fail(stmt.location, "duplicate import alias '" + stmt.import_alias + "'");
+                    continue;
+                }
+                imported_modules.emplace(stmt.import_alias, stmt.import_module);
+            } else {
+                for (const auto& imported : stmt.imported_names) {
+                    validate_math_member(imported.name, imported.location);
+                    if (reserved_import_names.count(imported.alias) || imported_modules.count(imported.alias))
+                        fail(imported.location, "invalid or duplicate import name '" + imported.alias + "'");
+                    auto existing = imported_names.find(imported.alias);
+                    if (existing != imported_names.end()) {
+                        if (existing->second.module != stmt.import_module || existing->second.member != imported.name)
+                            fail(imported.location, "duplicate import name '" + imported.alias + "'");
+                        continue;
+                    }
+                    imported_names.emplace(imported.alias, ImportedName{stmt.import_module, imported.name});
+                }
+            }
+        }
         for (const auto& stmt : program.statements) {
             if (stmt.kind != Stmt::Kind::Object) continue;
             if (objects.count(stmt.name) || stmt.name == "text" || stmt.name == "number" ||
-                stmt.name == "decimal" || stmt.name == "bool" || stmt.name == "void" || stmt.name == "hashmap")
+                stmt.name == "decimal" || stmt.name == "bool" || stmt.name == "void" || stmt.name == "hashmap" ||
+                imported_modules.count(stmt.name) || imported_names.count(stmt.name))
                 fail(stmt.location, "invalid or duplicate object type '" + stmt.name + "'");
             objects.emplace(stmt.name, Object{llvm::StructType::create(context, stmt.name)});
         }
         for (const auto& stmt : program.statements) {
+            if (!stmt.module_global) continue;
+            if (stmt.kind != Stmt::Kind::Let)
+                fail(stmt.location, "only typed let declarations can be exported as module globals");
+            if (objects.count(stmt.name) || module_globals.count(stmt.name))
+                fail(stmt.location, "duplicate module binding '" + stmt.name + "'");
+            auto type = llvm_type(stmt.type, stmt.location);
+            auto initial = llvm::Constant::getNullValue(type);
+            auto global = new llvm::GlobalVariable(module, type, false, llvm::GlobalValue::InternalLinkage,
+                                                   initial, "tell.module." + stmt.name);
+            auto initialized = new llvm::GlobalVariable(module, ir.getInt1Ty(), false, llvm::GlobalValue::InternalLinkage,
+                                                        ir.getFalse(), "tell.initialized." + stmt.name);
+            module_globals.emplace(stmt.name, ModuleGlobal{{global, stmt.type, true, stmt.constant}, initialized});
+        }
+        for (const auto& stmt : program.statements) {
             if (stmt.kind == Stmt::Kind::Function) {
-                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name))
+                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name) ||
+                    imported_modules.count(stmt.name) || imported_names.count(stmt.name) || module_globals.count(stmt.name))
                     fail(stmt.location, "duplicate callable '" + stmt.name + "'");
                 functions.emplace(stmt.name, declare_routine(stmt, "", false));
             }
             if (stmt.kind == Stmt::Kind::ForeignFunction) {
-                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name))
+                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name) ||
+                    imported_modules.count(stmt.name) || imported_names.count(stmt.name) || module_globals.count(stmt.name))
                     fail(stmt.location, "duplicate callable '" + stmt.name + "'");
                 if (stmt.foreign_symbol == "main" || stmt.foreign_symbol == "malloc" ||
                     stmt.foreign_symbol == "strcmp" || stmt.foreign_symbol == "abort" ||
@@ -818,16 +1582,34 @@ class Generator {
     }
 
     void emit_body(const std::vector<Stmt>& statements) {
+        ++body_depth;
         for (const auto& stmt : statements) emit_statement(stmt);
+        --body_depth;
     }
 
     void emit_statement(const Stmt& stmt) {
         if (!ir.GetInsertBlock()) fail(stmt.location, "unreachable statement");
         switch (stmt.kind) {
+        case Stmt::Kind::Import:
+            if (body_depth || current_routine || receiver.value)
+                fail(stmt.location, "Tell imports must be at top level");
+            break;
         case Stmt::Kind::Let: {
             if (stmt.instance_member) fail(stmt.location, "'self' fields belong in an object section");
+            if (stmt.module_global) {
+                auto global = module_globals.find(stmt.name);
+                if (global == module_globals.end()) fail(stmt.location, "unknown module global '" + stmt.name + "'");
+                auto value = expression(*stmt.expression, stmt.type);
+                require_type(value, stmt.type, stmt.expression->location);
+                ir.CreateStore(value.value, global->second.binding.value);
+                ir.CreateStore(ir.getTrue(), global->second.initialized);
+                break;
+            }
             if (stmt.name == "self" || variables.count(stmt.name))
                 fail(stmt.location, "invalid or duplicate variable '" + stmt.name + "'");
+            if (!current_routine && !receiver.value &&
+                (imported_modules.count(stmt.name) || imported_names.count(stmt.name)))
+                fail(stmt.location, "variable '" + stmt.name + "' conflicts with an imported name");
             llvm_type(stmt.type, stmt.location);
             auto value = expression(*stmt.expression, stmt.type);
             require_type(value, stmt.type, stmt.expression->location);
@@ -870,9 +1652,18 @@ class Generator {
             else { ir.ClearInsertionPoint(); done->eraseFromParent(); }
             break;
         }
+        case Stmt::Kind::Unpack:
+            bind_names(stmt, unpack(expression(*stmt.expression), stmt.names.size(), stmt.location));
+            break;
         case Stmt::Kind::Set: {
+            if (!stmt.names.empty()) {
+                bind_names(stmt, unpack(expression(*stmt.expression), stmt.names.size(), stmt.location));
+                break;
+            }
             if (stmt.target) {
                 const auto& target = *stmt.target;
+                if (target.kind != Expr::Kind::Index)
+                    fail(target.location, "set requires a variable or indexed collection element");
                 auto collection = expression(*target.children[0]);
                 if (!is_list(collection.type) && !is_hashmap(collection.type))
                     fail(target.location, "indexing requires a list, vector, or hashmap");
@@ -893,13 +1684,10 @@ class Generator {
                 ir.CreateStore(value.value, address.value);
                 break;
             }
-            auto it = variables.find(stmt.name);
-            if (it == variables.end()) fail(stmt.location, "unknown variable '" + stmt.name + "'");
-            if (it->second.constant) fail(stmt.location, "cannot assign to constant '" + stmt.name + "'");
-            if (!it->second.slot) fail(stmt.location, "cannot assign to loop variable '" + stmt.name + "'");
-            auto value = expression(*stmt.expression, it->second.type);
-            require_type(value, it->second.type, stmt.expression->location);
-            ir.CreateStore(value.value, it->second.value);
+            auto binding = assignment_slot(stmt.name, stmt.location);
+            auto value = expression(*stmt.expression, binding.type);
+            require_type(value, binding.type, stmt.expression->location);
+            ir.CreateStore(value.value, binding.value);
             break;
         }
         case Stmt::Kind::Add:
@@ -913,38 +1701,20 @@ class Generator {
                 raise_if(ir.CreateNot(removed), "key not found in hashmap");
                 break;
             }
-            if (!is_list(list.type)) fail(stmt.target->location, "add and remove require a list or vector");
-            auto type = list.type.substr(8);
+            if (!is_list(list.type) && !is_set(list.type)) fail(stmt.target->location, "add and remove require a list, vector, or set");
+            auto type = list.type.substr(is_set(list.type) ? 7 : 8);
             require_type(value, type, stmt.expression->location);
             auto layout = list_layout();
             auto length_ptr = ir.CreateStructGEP(layout, list.value, 0);
             auto data_ptr = ir.CreateStructGEP(layout, list.value, 1);
-            auto capacity_ptr = ir.CreateStructGEP(layout, list.value, 2);
             auto length = ir.CreateLoad(ir.getInt64Ty(), length_ptr);
             auto element_type = llvm_type(type, stmt.location);
             auto null = llvm::ConstantPointerNull::get(ir.getPtrTy());
             auto element_size = ir.CreatePtrToInt(ir.CreateGEP(element_type, null, ir.getInt64(1)), ir.getInt64Ty());
             auto fn = ir.GetInsertBlock()->getParent();
             if (stmt.kind == Stmt::Kind::Add) {
-                auto capacity = ir.CreateLoad(ir.getInt64Ty(), capacity_ptr);
-                auto grow = llvm::BasicBlock::Create(context, "list.grow", fn);
-                auto ready = llvm::BasicBlock::Create(context, "list.ready", fn);
-                ir.CreateCondBr(ir.CreateICmpEQ(length, capacity), grow, ready);
-                ir.SetInsertPoint(grow);
-                auto max_capacity = ir.CreateUDiv(ir.getInt64(INT64_MAX), element_size);
-                raise_if(ir.CreateICmpUGT(capacity, ir.CreateUDiv(max_capacity, ir.getInt64(2))), "list too large");
-                auto new_capacity = ir.CreateMul(capacity, ir.getInt64(2));
-                auto data = ir.CreateLoad(ir.getPtrTy(), data_ptr);
-                auto signature = llvm::FunctionType::get(ir.getPtrTy(), {ir.getPtrTy(), ir.getInt64Ty()}, false);
-                auto resized = ir.CreateCall(module.getOrInsertFunction("realloc", signature), {data, ir.CreateMul(new_capacity, element_size)});
-                raise_if(ir.CreateIsNull(resized), "cannot grow list");
-                ir.CreateStore(resized, data_ptr);
-                ir.CreateStore(new_capacity, capacity_ptr);
-                ir.CreateBr(ready);
-                ir.SetInsertPoint(ready);
-                auto current = ir.CreateLoad(ir.getPtrTy(), data_ptr);
-                ir.CreateStore(value.value, ir.CreateGEP(element_type, current, length));
-                ir.CreateStore(ir.CreateAdd(length, ir.getInt64(1)), length_ptr);
+                if (is_set(list.type)) insert_set(list, value, stmt.location);
+                else append_item(list, value, stmt.location);
             } else {
                 auto data = ir.CreateLoad(ir.getPtrTy(), data_ptr);
                 auto start = ir.GetInsertBlock();
@@ -956,7 +1726,7 @@ class Generator {
                 ir.SetInsertPoint(search);
                 auto index = ir.CreatePHI(ir.getInt64Ty(), 2);
                 index->addIncoming(ir.getInt64(0), start);
-                raise_if(ir.CreateICmpUGE(index, length), "item not found in list");
+                raise_if(ir.CreateICmpUGE(index, length), is_set(list.type) ? "item not found in set" : "item not found in list");
                 ir.CreateBr(compare);
                 ir.SetInsertPoint(compare);
                 auto item = ir.CreateLoad(element_type, ir.CreateGEP(element_type, data, index));
@@ -1035,7 +1805,19 @@ class Generator {
             if (stmt.name == "self" || variables.count(stmt.name))
                 fail(stmt.location, "invalid or duplicate variable '" + stmt.name + "'");
             auto list = expression(*stmt.expression);
-            if (!is_list(list.type)) fail(stmt.expression->location, "for each requires a list or vector");
+            if (is_tuple(list.type)) {
+                auto types = tuple_types(list.type);
+                if (types.empty()) break;
+                auto type = types.front();
+                if (!std::all_of(types.begin(), types.end(), [&](const auto& field) { return field == type; }))
+                    fail(stmt.expression->location, "for each requires tuple elements of the same type");
+                auto element = llvm_type(type, stmt.location);
+                auto [header, data] = allocate_list(element, ir.getInt64(types.size()));
+                for (size_t i = 0; i < types.size(); ++i)
+                    ir.CreateStore(tuple_item(list, types, i, stmt.location).value, ir.CreateGEP(element, data, ir.getInt64(i)));
+                list = {header, "list of " + type};
+            }
+            if (!is_list(list.type) && !is_set(list.type)) fail(stmt.expression->location, "for each requires a list or vector or set");
             auto layout = list_layout();
             auto fn = ir.GetInsertBlock()->getParent();
             auto preheader = ir.GetInsertBlock();
@@ -1051,11 +1833,13 @@ class Generator {
             ir.CreateCondBr(ir.CreateICmpULT(index, length), body, done);
             ir.SetInsertPoint(body);
             auto data = ir.CreateLoad(ir.getPtrTy(), ir.CreateStructGEP(layout, list.value, 1));
-            auto type = list.type.substr(8);
+            auto type = list.type.substr(is_set(list.type) ? 7 : 8);
             auto element_type = llvm_type(type, stmt.location);
             auto value = ir.CreateLoad(element_type, ir.CreateGEP(element_type, data, index));
             auto outer = variables;
-            variables.emplace(stmt.name, Value{value, type});
+            Value item{value, type};
+            bind_names(stmt, stmt.names.size() == 1 ? std::vector<Value>{item} :
+                unpack(item, stmt.names.size(), stmt.location), true);
             loops.emplace_back(done, step);
             emit_body(stmt.body);
             loops.pop_back();
