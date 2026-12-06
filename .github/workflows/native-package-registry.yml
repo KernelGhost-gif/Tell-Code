@@ -97,7 +97,7 @@ jobs:
           printf "native registry test\\n" | "$HOME/.local/tell/deno/bin/cowsay"
           printf "native registry test\\n" | "$HOME/.local/tell/bun/bin/cowsay"
           mkdir -p "$RUNNER_TEMP/nake-smoke"
-          printf 'import nake\n\ntask "smoke":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
+          printf 'import nake\n\ntask "smoke", "Run smoke test":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
           (cd "$RUNNER_TEMP/nake-smoke" && NIMBLE_DIR="$HOME/.local/tell/nimble" "$HOME/.local/tell/nimble/bin/nake" smoke)
 
       - name: Verify native package state
@@ -120,7 +120,7 @@ jobs:
           "$HOME/.local/tell/bin/ruff" --version
           "$HOME/.local/tell/bin/gopls" version
           mkdir -p "$RUNNER_TEMP/nake-smoke"
-          printf 'import nake\n\ntask "smoke":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
+          printf 'import nake\n\ntask "smoke", "Run smoke test":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
           (cd "$RUNNER_TEMP/nake-smoke" && NIMBLE_DIR="$HOME/.local/tell/nimble" "$HOME/.local/tell/nimble/bin/nake" smoke)
           find "$HOME/.local/tell/dub/packages/vibe-d" -mindepth 1 -maxdepth 1 -type d | grep -q .
 
