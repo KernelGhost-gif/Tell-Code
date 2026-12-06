@@ -96,7 +96,9 @@ jobs:
           "$HOME/.local/tell/bin/gopls" version
           printf "native registry test\\n" | "$HOME/.local/tell/deno/bin/cowsay"
           printf "native registry test\\n" | "$HOME/.local/tell/bun/bin/cowsay"
-          "$HOME/.local/tell/nimble/bin/nake" --help
+          mkdir -p "$RUNNER_TEMP/nake-smoke"
+          printf 'import nake\n\ntask "smoke":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
+          (cd "$RUNNER_TEMP/nake-smoke" && NIMBLE_DIR="$HOME/.local/tell/nimble" "$HOME/.local/tell/nimble/bin/nake" smoke)
 
       - name: Verify native package state
         run: |
@@ -117,7 +119,9 @@ jobs:
           "$HOME/.local/tell/bin/prettier" --version
           "$HOME/.local/tell/bin/ruff" --version
           "$HOME/.local/tell/bin/gopls" version
-          "$HOME/.local/tell/nimble/bin/nake" --help
+          mkdir -p "$RUNNER_TEMP/nake-smoke"
+          printf 'import nake\n\ntask "smoke":\n  echo "nake works"\n' > "$RUNNER_TEMP/nake-smoke/nakefile.nim"
+          (cd "$RUNNER_TEMP/nake-smoke" && NIMBLE_DIR="$HOME/.local/tell/nimble" "$HOME/.local/tell/nimble/bin/nake" smoke)
           find "$HOME/.local/tell/dub/packages/vibe-d" -mindepth 1 -maxdepth 1 -type d | grep -q .
 
       - name: Remove through Tell and verify cleanup
