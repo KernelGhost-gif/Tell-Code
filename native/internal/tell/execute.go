@@ -10,12 +10,30 @@ import (
 
 func (r *runtime) execute(nodes []node, e *env) error {
 	for _, n := range nodes {
-		if err := r.execNode(n, e); err != nil {
-			var s signal
-			if errors.As(err, &s) {
+		previous := traceLocation{}
+		if r.traceSink != nil {
+			previous = r.traceSink.pushLocation(n.line, n.column)
+		}
+		err := r.execNode(n, e)
+		if r.traceSink != nil {
+			r.traceSink.restoreLocation(previous)
+		}
+		locatedErr := err
+		if err != nil {
+			var control signal
+			if !errors.As(err, &control) {
+				locatedErr = withSourceLocation(err, r.filename, n.line, n.column)
+			}
+		}
+		if r.traceSink != nil {
+			r.traceStatement(n, e, locatedErr)
+		}
+		if err != nil {
+			var control signal
+			if errors.As(err, &control) {
 				return err
 			}
-			return withSourceLocation(err, r.filename, n.line, n.column)
+			return locatedErr
 		}
 	}
 	return nil

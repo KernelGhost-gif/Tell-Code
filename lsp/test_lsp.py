@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ def messages(data):
 
 
 class LanguageServerTests(unittest.TestCase):
-    def exchange(self, requests):
+    def exchange(self, requests, extra_env=None):
         lifecycle = [
             {"id": 1, "method": "initialize", "params": {}},
             {"method": "initialized", "params": {}},
@@ -39,7 +40,7 @@ class LanguageServerTests(unittest.TestCase):
             capture_output=True,
             check=True,
             timeout=15,
-            env={**os.environ, "TELL_LSP_COMPILER": "/nonexistent/tellc"},
+            env={**os.environ, "TELL_LSP_COMPILER": "/nonexistent/tellc", **(extra_env or {})},
         )
         self.assertEqual(process.stderr, b"")
         return messages(process.stdout)
@@ -85,6 +86,53 @@ class LanguageServerTests(unittest.TestCase):
             "start": {"line": 1, "character": 10},
             "end": {"line": 1, "character": 10},
         })
+
+
+
+
+    def test_foreign_xray_completion_and_hover(self):
+        if os.name == "nt":
+            self.skipTest("the fake tell executable in this test uses a POSIX shell script")
+        with tempfile.TemporaryDirectory() as directory:
+            fake_tell = Path(directory) / "tell-xray"
+            fake_tell.write_text(
+                "#!/bin/sh\n"
+                "cat <<'JSON'\n"
+                '{"v":1,"imports":[{"alias":"stats","library":"python","module":"statistics",'
+                '"runtime_status":"ready","exports":[{"name":"mean",'
+                '"parameters":[{"name":"values","type":"list of number","confidence":"declared"}],'
+                '"return_type":"number","return_confidence":"declared","confidence":"declared",'
+                '"docstring":"Calculate the arithmetic mean."}]}]}\n'
+                "JSON\n",
+                encoding="utf-8",
+            )
+            fake_tell.chmod(0o755)
+            source = (
+                "Use the Python library called statistics as stats.\n"
+                "Say stats.\n"
+            )
+            responses = self.exchange([
+                {"method": "textDocument/didOpen", "params": {"textDocument": {
+                    "uri": URI, "text": source, "version": 1}}},
+                {"id": "foreign-completion", "method": "textDocument/completion", "params": {
+                    "textDocument": {"uri": URI}, "position": {"line": 1, "character": 10}}},
+                {"method": "textDocument/didChange", "params": {
+                    "textDocument": {"uri": URI, "version": 2},
+                    "contentChanges": [{"text": source.replace("Say stats.", "Say stats.mean([12]).") }]}},
+                {"id": "foreign-hover", "method": "textDocument/hover", "params": {
+                    "textDocument": {"uri": URI}, "position": {"line": 1, "character": 11}}},
+            ], extra_env={"TELL_XRAY_EXECUTABLE": str(fake_tell)})
+            completion = next(message for message in responses if message.get("id") == "foreign-completion")
+            labels = [item["label"] for item in completion["result"]]
+            self.assertIn("object", labels)
+            self.assertIn("mean", labels)
+            mean = next(item for item in completion["result"] if item["label"] == "mean")
+            self.assertIn("mean(values: list of number) -> number [declared]", mean["detail"])
+            self.assertEqual(mean["insertText"], "mean(${1:values})")
+            hover = next(message for message in responses if message.get("id") == "foreign-hover")
+            self.assertIn("mean(values: list of number) -> number [declared]",
+                          hover["result"]["contents"]["value"])
+            self.assertIn("Calculate the arithmetic mean.", hover["result"]["contents"]["value"])
 
 
 if __name__ == "__main__":

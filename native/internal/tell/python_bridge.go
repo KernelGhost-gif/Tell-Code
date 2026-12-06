@@ -15,10 +15,21 @@ import (
 var pythonIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 var pythonModuleName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$`)
 
-const pythonBridge = `import contextlib, importlib, json, sys
+const pythonBridge = `import contextlib, importlib, importlib.util, json, os, sys
 try:
     request = json.load(sys.stdin)
-    module = importlib.import_module(request["module"])
+    module_name = request["module"]
+    if module_name.endswith(".py") or os.path.isfile(module_name):
+        target = os.path.abspath(module_name)
+        sys.path.insert(0, os.path.dirname(target))
+        spec = importlib.util.spec_from_file_location("_tell_import_module", target)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load Python module path: " + target)
+        module = importlib.util.module_from_spec(spec)
+        with contextlib.redirect_stdout(sys.stderr):
+            spec.loader.exec_module(module)
+    else:
+        module = importlib.import_module(module_name)
     function = getattr(module, request["function"])
     if not callable(function):
         raise TypeError(request["function"] + " is not callable")
@@ -43,7 +54,7 @@ type pythonCallResponse struct {
 }
 
 func callPython(moduleName, functionName string, args []any, named map[string]any) (any, error) {
-	if !pythonModuleName.MatchString(moduleName) || !pythonIdentifier.MatchString(functionName) || strings.HasPrefix(functionName, "_") {
+	if !validPythonModuleSpecifier(moduleName) || !pythonIdentifier.MatchString(functionName) || strings.HasPrefix(functionName, "_") {
 		return nil, fail("invalid Python module or function name")
 	}
 	request := pythonCallRequest{Module: moduleName, Function: functionName, Args: args, Kwargs: named}
@@ -86,8 +97,12 @@ func callPython(moduleName, functionName string, args []any, named map[string]an
 	return response.Result, nil
 }
 
+func validPythonModuleSpecifier(name string) bool {
+	return pythonModuleName.MatchString(name) || (strings.HasSuffix(strings.ToLower(name), ".py") && !strings.ContainsRune(name, 0) && strings.TrimSpace(name) == name)
+}
+
 func newPythonModule(name string) (pythonModule, error) {
-	if !pythonModuleName.MatchString(name) {
+	if !validPythonModuleSpecifier(name) {
 		return pythonModule{}, fmt.Errorf("invalid Python module name %q", name)
 	}
 	return pythonModule{name: name}, nil

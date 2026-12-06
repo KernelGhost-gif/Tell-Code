@@ -390,7 +390,7 @@ func TestNativePackageInstallSupportsScopedNpmAndPythonTools(t *testing.T) {
 			spec: "deno:npm:cowsay",
 			lookups: map[string]string{"deno": "/fake/deno"},
 			wantProgram: "/fake/deno",
-			wantArgs: []string{"install", "--global", "--root", filepath.Join("HOME", ".local", "tell", "deno"), "--name", "cowsay", "npm:cowsay"},
+			wantArgs: []string{"install", "--global", "--allow-env", "--root", filepath.Join("HOME", ".local", "tell", "deno"), "--name", "cowsay", "npm:cowsay"},
 		},
 		{
 			spec: "bun:cowsay",
@@ -797,7 +797,7 @@ func TestDenoBunNimbleUpdateAndRemovePlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(denoUpdate) != 1 || !reflect.DeepEqual(denoUpdate[0].Args, []string{"install", "--global", "--force", "--root", filepath.Join(nativePackageRoot(home), "deno"), "--name", "cowsay", "npm:cowsay"}) {
+	if len(denoUpdate) != 1 || !reflect.DeepEqual(denoUpdate[0].Args, []string{"install", "--global", "--force", "--allow-env", "--root", filepath.Join(nativePackageRoot(home), "deno"), "--name", "cowsay", "npm:cowsay"}) {
 		t.Fatalf("Deno update plan = %#v", denoUpdate)
 	}
 	denoRemove, err := nativeCommandPlan("remove", deno, home, lookPath)

@@ -373,11 +373,11 @@ func nativeCommandPlan(action string, pkg nativePackage, home string, lookPath f
 	case "deno":
 		denoRoot := filepath.Join(root, "deno")
 		binary := nativePackageBinaryName(pkg)
-		args := []string{"install", "--global", "--root", denoRoot, "--name", binary, pkg.Name}
+		args := []string{"install", "--global", "--allow-env", "--root", denoRoot, "--name", binary, pkg.Name}
 		if action == "remove" {
 			args = []string{"remove", "--global", "--root", denoRoot, binary}
 		} else if action == "update" {
-			args = []string{"install", "--global", "--force", "--root", denoRoot, "--name", binary, pkg.Name}
+			args = []string{"install", "--global", "--force", "--allow-env", "--root", denoRoot, "--name", binary, pkg.Name}
 		}
 		return []nativeCommand{command("deno", args)}, nil
 
