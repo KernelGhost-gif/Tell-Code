@@ -23,3 +23,5 @@ The VS Code clips are captured from desktop sessions with real source files open
 All MP4 masters target **2560 × 1440 at 25 fps**. GIF previews are generated from the matching MP4s. The workflow validates the Tell runtime and example programs before capture, then verifies the dimensions and frame rate of all 13 outputs.
 
 To rebuild the recordings on Linux, install Go, Docker, FFmpeg, VS Code, Xvfb, xdotool, wmctrl, Node.js and Playwright Chromium, then run **./scripts/record-demos.sh**.
+
+Frame-rate normalization is part of the build: recordings captured with variable timestamps are re-encoded to constant 25 fps before the output checks run. This keeps editor, browser and terminal clips consistent without relaxing the resolution or frame-rate validation.
