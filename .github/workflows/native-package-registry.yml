@@ -102,19 +102,7 @@ jobs:
 
       - name: Verify native package state
         run: |
-          python - "$HOME/.local/tell/native-packages.json" <<'PY'
-          import json
-          import pathlib
-          import sys
-
-          state_path = pathlib.Path(sys.argv[1])
-          if not state_path.is_file():
-              raise SystemExit(f"native package state file is missing: {state_path}")
-          packages = json.loads(state_path.read_text(encoding="utf-8"))
-          if packages:
-              raise SystemExit(f"native packages remain registered after removal: {packages}")
-          print("Native package registry is empty.")
-          PY | tee "$RUNNER_TEMP/native-packages.txt"
+          "$RUNNER_TEMP/tell" pkg list | tee "$RUNNER_TEMP/native-packages.txt"
           grep -q 'cargo:typos-cli' "$RUNNER_TEMP/native-packages.txt"
           grep -q 'npm:prettier' "$RUNNER_TEMP/native-packages.txt"
           grep -q 'pip:ruff' "$RUNNER_TEMP/native-packages.txt"
@@ -123,7 +111,6 @@ jobs:
           grep -q 'bun:cowsay' "$RUNNER_TEMP/native-packages.txt"
           grep -q 'nimble:nake' "$RUNNER_TEMP/native-packages.txt"
           grep -q 'dub:vibe-d' "$RUNNER_TEMP/native-packages.txt"
-
       - name: Update tracked native packages
         run: |
           "$RUNNER_TEMP/tell" pkg update
@@ -154,4 +141,16 @@ jobs:
           test ! -e "$HOME/.local/tell/bin/prettier"
           test ! -e "$HOME/.local/tell/bin/ruff"
           test ! -e "$HOME/.local/tell/bin/gopls"
-          "$RUNNER_TEMP/tell" pkg list
+          python - "$HOME/.local/tell/native-packages.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          state_path = pathlib.Path(sys.argv[1])
+          if not state_path.is_file():
+              raise SystemExit(f"native package state file is missing: {state_path}")
+          packages = json.loads(state_path.read_text(encoding="utf-8"))
+          if packages:
+              raise SystemExit(f"native packages remain registered after removal: {packages}")
+          print("Native package registry is empty.")
+          PY
