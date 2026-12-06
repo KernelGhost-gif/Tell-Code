@@ -7,12 +7,26 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cctype>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <optional>
+#include <regex>
+#include <set>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 using llvm::StringRef;
@@ -22,7 +36,8 @@ constexpr StringRef keywords[] = {
     "let", "let number", "let decimal", "let text", "let bool", "hashmap of", "object",
     "own", "others", "end object", "to", "out", "end function", "self", "if",
     "otherwise", "end if", "while", "end while", "return", "give back",
-    "say", "true", "false", "extern cpp function", "extern c function", "import", "from", "use the module",
+    "say", "true", "false", "extern cpp function", "extern c function",
+    "import", "from", "use the module",
 };
 
 struct DiagnosticRange {
@@ -66,36 +81,11 @@ json::Object diagnostic(StringRef message, DiagnosticRange range = {}) {
             {"message", json::isUTF8(message) ? message.str() : json::fixUTF8(message)}};
 }
 
-std::string file_path_from_uri(StringRef uri) {
-    if (!uri.starts_with("file:///")) return {};
-    auto encoded = uri.drop_front(7);
-    std::string path;
-    auto hex = [](char value) -> int {
-        if (value >= '0' && value <= '9') return value - '0';
-        if (value >= 'a' && value <= 'f') return value - 'a' + 10;
-        if (value >= 'A' && value <= 'F') return value - 'A' + 10;
-        return -1;
-    };
-    for (size_t i = 0; i < encoded.size(); ++i) {
-        if (encoded[i] == '%' && i + 2 < encoded.size()) {
-            auto high = hex(encoded[i + 1]);
-            auto low = hex(encoded[i + 2]);
-            if (high >= 0 && low >= 0) {
-                auto character = static_cast<char>((high << 4) | low);
-                if (character == '\0') return {};
-                path += character;
-                i += 2;
-                continue;
-            }
-        }
-        path += encoded[i];
-    }
-    return path;
-}
+std::string path_from_uri(StringRef uri);
 
 json::Array diagnostics(StringRef source, StringRef uri) {
     try {
-        auto program = tell::resolve_imports(tell::parse(source.str()), file_path_from_uri(uri));
+        auto program = tell::resolve_imports(tell::parse(source.str()), path_from_uri(uri));
         tell::check_program(program);
         return {};
     } catch (const tell::Error& error) {
@@ -110,9 +100,365 @@ json::Array diagnostics(StringRef source, StringRef uri) {
     }
 }
 
+
+struct ForeignFunctionInfo {
+    std::string name;
+    std::string signature;
+    std::string documentation;
+    std::string snippet;
+};
+using ForeignFunctions = std::map<std::string, ForeignFunctionInfo>;
+using ForeignAliases = std::map<std::string, ForeignFunctions>;
+
+std::string shell_quote(const std::string& value) {
+#ifdef _WIN32
+    std::string quoted = "\"";
+    for (char character : value) {
+        if (character == '"') quoted += "\\\"";
+        else quoted += character;
+    }
+    quoted += "\"";
+#else
+    std::string quoted = "'";
+    for (char character : value) {
+        if (character == '\'') quoted += "'\\''";
+        else quoted += character;
+    }
+    quoted += "'";
+#endif
+    return quoted;
+}
+
+std::string path_from_uri(StringRef uri) {
+    if (!uri.starts_with("file://")) return {};
+    std::string encoded = uri.drop_front(7).str();
+    std::string decoded;
+    decoded.reserve(encoded.size());
+    auto hex_value = [](char value) -> int {
+        if (value >= '0' && value <= '9') return value - '0';
+        if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+        if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+        return -1;
+    };
+    for (size_t index = 0; index < encoded.size(); ++index) {
+        if (encoded[index] == '%' && index + 2 < encoded.size()) {
+            const int high = hex_value(encoded[index + 1]);
+            const int low = hex_value(encoded[index + 2]);
+            if (high >= 0 && low >= 0) {
+                decoded.push_back(static_cast<char>((high << 4) | low));
+                index += 2;
+                continue;
+            }
+        }
+        decoded.push_back(encoded[index]);
+    }
+#ifdef _WIN32
+    if (decoded.size() > 2 && decoded[0] == '/' &&
+        std::isalpha(static_cast<unsigned char>(decoded[1])) && decoded[2] == ':') {
+        decoded.erase(decoded.begin());
+    }
+#endif
+    return decoded;
+}
+
+ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source) {
+    ForeignAliases result;
+    std::string lowercase = source;
+    std::transform(lowercase.begin(), lowercase.end(), lowercase.begin(),
+                   [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+    if (lowercase.find("use the python library called ") == std::string::npos &&
+        lowercase.find("use the javascript library called ") == std::string::npos) {
+        return result;
+    }
+
+    const char* configured = std::getenv("TELL_XRAY_EXECUTABLE");
+    const std::string executable = configured && *configured ? configured : "tell";
+    std::filesystem::path directory;
+    const std::string document_path = path_from_uri(uri);
+    try {
+        if (!document_path.empty()) {
+            directory = std::filesystem::path(document_path).parent_path();
+        }
+        if (directory.empty() || !std::filesystem::is_directory(directory)) {
+            directory = std::filesystem::temp_directory_path();
+        }
+    } catch (...) {
+        try {
+            directory = std::filesystem::temp_directory_path();
+        } catch (...) {
+            return result;
+        }
+    }
+
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count() ^
+        static_cast<long long>(std::hash<std::string>{}(uri.str() + source));
+    std::filesystem::path temporary =
+        directory / (".tell-lsp-xray-" + std::to_string(unique) + ".tell");
+    {
+        std::ofstream file(temporary, std::ios::binary);
+        if (!file) {
+            try {
+                temporary = std::filesystem::temp_directory_path() /
+                    (".tell-lsp-xray-" + std::to_string(unique) + ".tell");
+                file.open(temporary, std::ios::binary);
+            } catch (...) {
+                return result;
+            }
+        }
+        if (!file) return result;
+        file.write(source.data(), static_cast<std::streamsize>(source.size()));
+        if (!file.good()) {
+            file.close();
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            return result;
+        }
+    }
+
+    const std::string command = shell_quote(executable) + " xray --json " +
+        shell_quote(temporary.string()) +
+#ifdef _WIN32
+        " 2>NUL";
+    FILE* pipe = _popen(command.c_str(), "r");
+#else
+        " 2>/dev/null";
+    FILE* pipe = popen(command.c_str(), "r");
+#endif
+    std::string output;
+    if (pipe) {
+        char buffer[4096];
+        while (fgets(buffer, sizeof(buffer), pipe)) {
+            output += buffer;
+            if (output.size() > 8 * 1024 * 1024) break;
+        }
+#ifdef _WIN32
+        _pclose(pipe);
+#else
+        pclose(pipe);
+#endif
+    }
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
+    if (output.empty() || output.size() > 8 * 1024 * 1024) return result;
+
+    auto parsed = json::parse(output);
+    if (!parsed) {
+        llvm::consumeError(parsed.takeError());
+        return result;
+    }
+    const auto* root = parsed->getAsObject();
+    if (!root || root->getInteger("v").value_or(0) != 1) return result;
+    const auto* imports = root->getArray("imports");
+    if (!imports) return result;
+
+    for (const auto& value : *imports) {
+        const auto* imported = value.getAsObject();
+        if (!imported) continue;
+        const auto alias = imported->getString("alias");
+        const auto* exports = imported->getArray("exports");
+        if (!alias || !exports) continue;
+        auto& functions = result[alias->str()];
+        for (const auto& export_value : *exports) {
+            const auto* function = export_value.getAsObject();
+            if (!function) continue;
+            const auto name = function->getString("name");
+            if (!name) continue;
+
+            std::vector<std::string> parameters;
+            std::string snippet = name->str() + "(";
+            if (const auto* params = function->getArray("parameters")) {
+                size_t position = 0;
+                for (const auto& parameter_value : *params) {
+                    const auto* parameter = parameter_value.getAsObject();
+                    if (!parameter) continue;
+                    const auto parameter_name = parameter->getString("name");
+                    const auto type = parameter->getString("type");
+                    if (!parameter_name) continue;
+
+                    std::string description = parameter_name->str() + ": " +
+                        (type ? type->str() : "any");
+                    if (auto has_default = parameter->getBoolean("has_default");
+                        has_default && *has_default) {
+                        if (auto default_value = parameter->getString("default")) {
+                            description += " = " + default_value->str();
+                        }
+                    } else if (auto optional = parameter->getBoolean("optional");
+                               optional && *optional) {
+                        description += " (optional)";
+                    }
+                    parameters.push_back(description);
+
+                    if (position++ != 0) snippet += ", ";
+                    snippet.push_back(static_cast<char>(36));
+                    snippet += "{" + std::to_string(position) + ":" +
+                        parameter_name->str() + "}";
+                }
+            }
+            snippet += ")";
+
+            const auto return_type = function->getString("return_type");
+            const auto confidence = function->getString("confidence");
+            ForeignFunctionInfo info;
+            info.name = name->str();
+            info.signature = info.name + "(";
+            for (size_t index = 0; index < parameters.size(); ++index) {
+                if (index != 0) info.signature += ", ";
+                info.signature += parameters[index];
+            }
+            info.signature += ") -> " + (return_type ? return_type->str() : "any") +
+                " [" + (confidence ? confidence->str() : "dynamic") + "]";
+            info.snippet = std::move(snippet);
+            if (auto documentation = function->getString("docstring")) {
+                info.documentation = documentation->str();
+            }
+            functions[info.name] = std::move(info);
+        }
+    }
+    return result;
+}
+
+std::string source_line(const std::string& source, int64_t requested_line) {
+    if (requested_line < 0) return {};
+    size_t start = 0;
+    for (int64_t line = 0; line < requested_line; ++line) {
+        const size_t next = source.find('\n', start);
+        if (next == std::string::npos) return {};
+        start = next + 1;
+    }
+    size_t end = source.find('\n', start);
+    if (end == std::string::npos) end = source.size();
+    if (end > start && source[end - 1] == '\r') --end;
+    return source.substr(start, end - start);
+}
+
+std::optional<std::string> completion_alias(StringRef line, int64_t character) {
+    const size_t end = std::min<size_t>(
+        character < 0 ? 0 : static_cast<size_t>(character), line.size());
+    const std::string prefix = line.take_front(end).str();
+    static const std::regex pattern(R"(([A-Za-z_][A-Za-z0-9_]*)\.$)");
+    std::smatch match;
+    if (!std::regex_search(prefix, match, pattern)) return std::nullopt;
+    return match[1].str();
+}
+
+std::optional<std::pair<std::string, std::string>>
+hover_symbol(StringRef line, int64_t character) {
+    static const std::regex pattern(R"(([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_$][A-Za-z0-9_$]*))");
+    const std::string text = line.str();
+    const size_t cursor = std::min<size_t>(
+        character < 0 ? 0 : static_cast<size_t>(character), text.size());
+    for (std::sregex_iterator iterator(text.begin(), text.end(), pattern), end;
+         iterator != end; ++iterator) {
+        const size_t start = static_cast<size_t>(iterator->position());
+        const size_t finish = start + static_cast<size_t>(iterator->length());
+        if (cursor >= start && cursor <= finish) {
+            return std::make_pair((*iterator)[1].str(), (*iterator)[2].str());
+        }
+    }
+    return std::nullopt;
+}
+
+json::Object foreign_completion_item(const ForeignFunctionInfo& function) {
+    std::string documentation = function.documentation;
+    if (documentation.empty()) documentation = function.signature;
+    return json::Object{
+        {"label", function.name},
+        {"kind", 3},
+        {"detail", function.signature},
+        {"documentation", json::Object{{"kind", "markdown"}, {"value", documentation}}},
+        {"insertText", function.snippet},
+        {"insertTextFormat", 2},
+    };
+}
+
 class Server {
     std::map<std::string, std::string> documents;
     bool shutdown_requested = false;
+    std::mutex xray_mutex;
+    std::condition_variable xray_condition;
+    bool xray_stopping = false;
+    std::map<std::string, std::string> xray_latest_source;
+    std::map<std::string, std::string> xray_pending;
+    std::set<std::string> xray_working;
+    std::map<std::string, ForeignAliases> xray_results;
+    std::thread xray_thread;
+
+    void schedule_xray(const std::string& uri, const std::string& source) {
+        std::string normalized = source;
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+        std::lock_guard<std::mutex> guard(xray_mutex);
+        xray_latest_source[uri] = source;
+        if (normalized.find("use the python library called ") == std::string::npos &&
+            normalized.find("use the javascript library called ") == std::string::npos) {
+            xray_pending.erase(uri);
+            xray_results[uri] = {};
+        } else {
+            xray_results.erase(uri);
+            xray_pending[uri] = source;
+        }
+        xray_condition.notify_all();
+    }
+
+    void clear_xray(const std::string& uri) {
+        std::lock_guard<std::mutex> guard(xray_mutex);
+        xray_latest_source.erase(uri);
+        xray_pending.erase(uri);
+        xray_working.erase(uri);
+        xray_results.erase(uri);
+        xray_condition.notify_all();
+    }
+
+    void xray_loop() {
+        std::unique_lock<std::mutex> lock(xray_mutex);
+        while (!xray_stopping) {
+            xray_condition.wait(lock, [this] {
+                return xray_stopping || !xray_pending.empty();
+            });
+            if (xray_stopping) break;
+            auto pending = xray_pending.begin();
+            const std::string uri = pending->first;
+            const std::string source = pending->second;
+            xray_pending.erase(pending);
+            xray_working.insert(uri);
+            const bool superseded = xray_condition.wait_for(
+                lock, std::chrono::milliseconds(250), [this, &uri, &source] {
+                    const auto latest = xray_latest_source.find(uri);
+                    return xray_stopping || latest == xray_latest_source.end() ||
+                           latest->second != source;
+                });
+            if (xray_stopping) break;
+            if (superseded) {
+                xray_working.erase(uri);
+                xray_condition.notify_all();
+                continue;
+            }
+            lock.unlock();
+            ForeignAliases inspected = inspect_foreign_imports(uri, source);
+            lock.lock();
+            const auto latest = xray_latest_source.find(uri);
+            if (latest != xray_latest_source.end() && latest->second == source) {
+                xray_results[uri] = std::move(inspected);
+            }
+            xray_working.erase(uri);
+            xray_condition.notify_all();
+        }
+    }
+
+    ForeignAliases foreign_functions(const std::string& uri) {
+        std::unique_lock<std::mutex> lock(xray_mutex);
+        if (xray_results.find(uri) == xray_results.end() &&
+            (xray_pending.find(uri) != xray_pending.end() ||
+             xray_working.find(uri) != xray_working.end())) {
+            xray_condition.wait_for(lock, std::chrono::milliseconds(1800), [this, &uri] {
+                return xray_stopping || xray_results.find(uri) != xray_results.end() ||
+                       (xray_pending.find(uri) == xray_pending.end() &&
+                        xray_working.find(uri) == xray_working.end());
+            });
+        }
+        const auto found = xray_results.find(uri);
+        return found == xray_results.end() ? ForeignAliases{} : found->second;
+    }
 
     static void send(json::Object message) {
         std::string body;
@@ -136,6 +482,7 @@ class Server {
 
         if (method == "textDocument/didClose") {
             documents.erase(uri->str());
+            clear_xray(uri->str());
             publish(*uri, {});
             return;
         }
@@ -154,6 +501,7 @@ class Server {
 
         auto& buffer = documents[uri->str()];
         buffer = source->str();
+        schedule_xray(uri->str(), buffer);
         publish(*uri, diagnostics(buffer, *uri), document->getInteger("version"));
     }
 
@@ -169,6 +517,7 @@ class Server {
                 {"capabilities", json::Object{
                                      {"textDocumentSync", json::Object{{"openClose", true}, {"change", 1}}},
                                      {"completionProvider", json::Object{}},
+                                     {"hoverProvider", true},
                                  }},
                 {"serverInfo", json::Object{{"name", "tell-lsp"}, {"version", "0.1.0"}}},
             };
@@ -180,7 +529,58 @@ class Server {
         } else if (*method == "textDocument/completion") {
             json::Array items;
             for (StringRef word : keywords) items.push_back(json::Object{{"label", word}, {"kind", 14}});
+            const auto* params = message.getObject("params");
+            const auto* document = params ? params->getObject("textDocument") : nullptr;
+            const auto* position = params ? params->getObject("position") : nullptr;
+            const auto uri = document ? document->getString("uri") : std::nullopt;
+            const auto line_number = position ? position->getInteger("line") : std::nullopt;
+            const auto character = position ? position->getInteger("character") : std::nullopt;
+            if (uri && line_number && character) {
+                const auto source = documents.find(uri->str());
+                if (source != documents.end()) {
+                    const std::string line = source_line(source->second, *line_number);
+                    const auto alias = completion_alias(line, *character);
+                    if (alias) {
+                        const ForeignAliases aliases = foreign_functions(uri->str());
+                        const auto imported = aliases.find(*alias);
+                        if (imported != aliases.end()) {
+                            for (const auto& entry : imported->second) {
+                                items.push_back(foreign_completion_item(entry.second));
+                            }
+                        }
+                    }
+                }
+            }
             result = std::move(items);
+        } else if (*method == "textDocument/hover") {
+            const auto* params = message.getObject("params");
+            const auto* document = params ? params->getObject("textDocument") : nullptr;
+            const auto* position = params ? params->getObject("position") : nullptr;
+            const auto uri = document ? document->getString("uri") : std::nullopt;
+            const auto line_number = position ? position->getInteger("line") : std::nullopt;
+            const auto character = position ? position->getInteger("character") : std::nullopt;
+            if (uri && line_number && character) {
+                const auto source = documents.find(uri->str());
+                if (source != documents.end()) {
+                    const std::string line = source_line(source->second, *line_number);
+                    const auto symbol = hover_symbol(line, *character);
+                    if (symbol) {
+                        const ForeignAliases aliases = foreign_functions(uri->str());
+                        const auto imported = aliases.find(symbol->first);
+                        if (imported != aliases.end()) {
+                            const auto function = imported->second.find(symbol->second);
+                            if (function != imported->second.end()) {
+                                std::string value = "**" + function->second.signature + "**";
+                                if (!function->second.documentation.empty()) {
+                                    value += "\n\n" + function->second.documentation;
+                                }
+                                result = json::Object{{"contents", json::Object{
+                                    {"kind", "markdown"}, {"value", value}}}};
+                            }
+                        }
+                    }
+                }
+            }
         } else if (id) {
             send(json::Object{{"jsonrpc", "2.0"}, {"id", *id},
                   {"error", json::Object{{"code", -32601}, {"message", "Method not found"}}}});
@@ -191,6 +591,16 @@ class Server {
     }
 
 public:
+    Server() : xray_thread([this] { xray_loop(); }) {}
+    ~Server() {
+        {
+            std::lock_guard<std::mutex> guard(xray_mutex);
+            xray_stopping = true;
+        }
+        xray_condition.notify_all();
+        if (xray_thread.joinable()) xray_thread.join();
+    }
+
     int run() {
         // Allow large editor buffers while bounding the allocation from a frame header.
         constexpr size_t max_message_size = 32 * 1024 * 1024;

@@ -1,0 +1,2 @@
+# Glassline v0.1 — a program in syntax shared by Python compatibility, Go, and TellC.
+say 6 * 7

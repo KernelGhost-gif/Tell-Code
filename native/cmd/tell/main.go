@@ -18,8 +18,18 @@ import (
 var version = "0.3.7"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "trace" {
+		os.Exit(runTraceCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "xray" {
+		os.Exit(runXRayCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	check := flag.Bool("check", false, "parse the program without running it")
-	typeCheck := flag.Bool("types", false, "check statically knowable type annotations (native runtime)")
+	typeCheck := flag.Bool("types", false, "check statically knowable type annotations")
+	typedMode := flag.Bool("typed", false, "require explicit variable, parameter, and return types")
+	engine := flag.String("engine", "interp", "execution engine: interp, jit, or auto")
+	jitThreshold := flag.Int("jit-threshold", 24, "calls per function before auto mode compiles it")
+	jitStats := flag.Bool("jit-stats", false, "print native JIT compilation and fallback counts")
 	showVersion := flag.Bool("version", false, "print the Tell version")
 	quietREPL := flag.Bool("quiet-repl", false, "omit terminal prompts and banner (for IDE integrations)")
 	buildOutput := flag.String("output", "", "write compiled bytecode to this path")
@@ -28,10 +38,16 @@ func main() {
 	maxLoopIterations := flag.Int("max-loop-iterations", defaults.MaxLoopIterations, "maximum iterations in one loop or range")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Tell %s - a sentence-first programming language\n\n", version)
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init] [options] <program.tell|program.tbc|->\n       tell --version\n\nOptions:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init|pkg] [options] <program.tell|program.tbc|->\n       tell trace --jsonl [--max-events N] <program.tell>\n       tell pkg <install|remove|list|update|sync> [arguments]\n       tell --version\n\nOptions:\n")
 		flag.PrintDefaults()
 	}
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "pkg" {
+		if status := runPackageCommand(args[1:], os.Stdout, os.Stderr); status != 0 {
+			os.Exit(status)
+		}
+		return
+	}
 	replMode := len(args) > 0 && args[0] == "repl"
 	formatMode := len(args) > 0 && args[0] == "format"
 	buildMode := len(args) > 0 && args[0] == "build"
@@ -83,8 +99,11 @@ func main() {
 		fmt.Printf("Tell %s (native Go runtime)\n", version)
 		return
 	}
-	if *maxCallDepth < 1 || *maxLoopIterations < 1 {
-		exitWithDiagnostic(fmt.Errorf("execution limits must be positive integers"), "<command-line>", diagnostic.UsageError)
+	if *maxCallDepth < 1 || *maxLoopIterations < 1 || *jitThreshold < 1 {
+		exitWithDiagnostic(fmt.Errorf("execution limits and JIT threshold must be positive integers"), "<command-line>", diagnostic.UsageError)
+	}
+	if !tell.ValidExecutionEngine(*engine) {
+		exitWithDiagnostic(fmt.Errorf("unknown execution engine %q (expected interp, jit, or auto)", *engine), "<command-line>", diagnostic.UsageError)
 	}
 	limits := tell.ExecutionLimits{MaxFunctionCallDepth: *maxCallDepth, MaxLoopIterations: *maxLoopIterations}
 	if projectMode != "" {
@@ -185,12 +204,20 @@ func main() {
 		return
 	}
 	if buildMode {
+		if *engine != "interp" || *jitStats {
+			exitWithDiagnostic(fmt.Errorf("tell build creates portable AOT bytecode; --engine and --jit-stats apply to execution"), "<command-line>", diagnostic.UsageError)
+		}
 		if filename == "-" && *buildOutput == "" {
 			exitWithDiagnostic(fmt.Errorf("tell build - requires --output"), "<command-line>", diagnostic.UsageError)
 		}
 		outputPath := *buildOutput
 		if outputPath == "" {
 			outputPath = strings.TrimSuffix(filename, filepath.Ext(filename)) + ".tbc"
+		}
+		if *typedMode {
+			if err := tell.ValidateTypedProgram(string(data), filename); err != nil {
+				exitWithDiagnostic(err, filename, diagnostic.TypeError)
+			}
 		}
 		compiled, err := tell.Compile(string(data), filename)
 		if err != nil {
@@ -203,8 +230,12 @@ func main() {
 		return
 	}
 	if strings.EqualFold(filepath.Ext(filename), ".tbc") {
-		if err := tell.RunBytecodeWithLimits(data, filename, os.Stdin, os.Stdout, limits); err != nil {
+		stats, err := tell.RunBytecodeWithEngine(data, filename, os.Stdin, os.Stdout, limits, *engine, *jitThreshold)
+		if err != nil {
 			exitWithDiagnostic(err, filename, diagnostic.RuntimeError)
+		}
+		if *jitStats {
+			printJITStats(stats)
 		}
 		return
 	}
@@ -213,16 +244,22 @@ func main() {
 		if filename == "-" {
 			displayName = "<stdin>"
 		}
-		checkSource := tell.Check
-		if *typeCheck {
-			checkSource = tell.Analyze
-		}
-		if err := checkSource(string(data), displayName); err != nil {
-			kind := diagnostic.SyntaxError
-			if *typeCheck {
-				kind = diagnostic.TypeError
+		if *typedMode {
+			if err := tell.ValidateTypedProgram(string(data), displayName); err != nil {
+				exitWithDiagnostic(err, displayName, diagnostic.TypeError)
 			}
-			exitWithDiagnostic(err, displayName, kind)
+		} else {
+			checkSource := tell.Check
+			if *typeCheck {
+				checkSource = tell.Analyze
+			}
+			if err := checkSource(string(data), displayName); err != nil {
+				kind := diagnostic.SyntaxError
+				if *typeCheck {
+					kind = diagnostic.TypeError
+				}
+				exitWithDiagnostic(err, displayName, kind)
+			}
 		}
 		fmt.Printf("Looks good: %s\n", displayName)
 		return
@@ -231,9 +268,38 @@ func main() {
 	if filename == "-" {
 		runName = "<stdin>"
 	}
+	if *typedMode {
+		if err := tell.ValidateTypedProgram(string(data), runName); err != nil {
+			exitWithDiagnostic(err, runName, diagnostic.TypeError)
+		}
+	}
+	if *engine != "interp" {
+		compiled, compileErr := tell.Compile(string(data), runName)
+		if compileErr != nil {
+			if *engine == "jit" {
+				exitWithDiagnostic(fmt.Errorf("cannot prepare source for JIT execution: %w (this source may be outside the current bytecode compiler subset)", compileErr), runName, diagnostic.SyntaxError)
+			}
+		} else {
+			stats, runErr := tell.RunBytecodeWithEngine(compiled, runName, os.Stdin, os.Stdout, limits, *engine, *jitThreshold)
+			if runErr != nil {
+				exitWithDiagnostic(runErr, runName, diagnostic.RuntimeError)
+			}
+			if *jitStats {
+				printJITStats(stats)
+			}
+			return
+		}
+	}
 	if err := tell.NewSessionWithLimits(os.Stdin, os.Stdout, limits).Exec(string(data), runName); err != nil {
 		exitWithDiagnostic(err, runName, diagnostic.RuntimeError)
 	}
+}
+
+func printJITStats(stats tell.EngineStats) {
+	fmt.Fprintf(os.Stderr,
+		"execution engines: JIT compiled %d function(s), executed %d native call(s), interpreted %d call(s)\n",
+		stats.JITCompiledFunctions, stats.JITInvocations, stats.InterpretedCalls,
+	)
 }
 
 func exitWithDiagnostic(err error, filename string, kind diagnostic.Kind) {

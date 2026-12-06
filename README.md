@@ -1,375 +1,421 @@
-# Tell
+<div align="center">
 
-**Tell is a sentence-first programming language.** Its goal is to make code read like clear instructions written in ordinary language, while keeping familiar programming capabilities underneath.
+<img src="assets/tell-banner-dark.svg" alt="Tell Code" width="100%">
 
-Tell has two runtimes:
+<p>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml"><img alt="Native runtime CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml"><img alt="Tell Studio CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml"><img alt="TellC LLVM CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml/badge.svg?branch=main"></a>
+</p>
 
-- **Native runtime:** a standalone executable written in Go. It runs `.tell` programs directly and does not need Python or Go installed on the user's machine.
-- **Python runtime:** the original interpreter, kept for compatibility, experimentation, and people who want to embed or extend Tell from Python.
+<p>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#the-language">Language</a> ·
+  <a href="#what-you-get">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#contributing">Contribute</a>
+</p>
 
-Current version: **0.3.7**.
+</div>
 
-Tell can optionally call functions from installed Python modules and JavaScript/Node.js modules from either runtime. Foreign calls cross a JSON boundary and run in a separate process. See [foreign-language interoperability](docs/INTEROPERABILITY.md), [the Python example](examples/python_interop.tell), and [the JavaScript example](examples/javascript_interop.tell).
+---
 
-The experimental [TellC compiler](TellC/README.md) uses LLVM to build native executables from a separate, strongly typed Tell dialect. It is distinct from the Go runtime's bytecode compiler.
+## Code should explain itself
 
-## A first program
+<p align="center">
+  <a href="assets/demos/01-code-should-explain-itself.mp4">
+    <img src="assets/demos/01-code-should-explain-itself.gif" alt="A real first run: native version and the hello-world program." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/01-code-should-explain-itself.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+Tell is a programming language built around one simple idea: **make everyday code read more like clear instructions without giving up the structure of a real language.**
+
+It has variables, functions, loops, collections, modules, errors, tests, a command-line interface and a native runtime. Its sentence-shaped syntax is defined and parsed—not guessed from free-form English.
 
 ```tell
-Let colleague be "Avery".
-Let workspace be "Customer Operations".
-Say "Welcome, {colleague}. Your {workspace} workspace is ready.".
-```
+Let developer be "Ada".
+Let project be "something wonderful".
 
-Output:
+Say "Hello, {developer}."
+Say "Let's build {project}."
+```
 
 ```text
-Welcome, Avery. Your Customer Operations workspace is ready.
+Hello, Ada.
+Let's build something wonderful.
 ```
 
-## Run Tell natively
+Tell is not an AI prompt interpreter, a pseudocode renderer, or a wrapper around Python. The primary runtime is a standalone Go executable.
 
-The Go executable runs ordinary `.tell` programs without Python installed. Programs that explicitly import Python modules need a Python runtime; see [Python interoperability](docs/INTEROPERABILITY.md).
+## Why Tell?
 
-See [examples/language-core.tell](examples/language-core.tell) for Unicode identifiers, named arguments, short-circuit logic, and an otherwise-if chain.
+<p align="center">
+  <a href="assets/demos/02-why-tell.mp4">
+    <img src="assets/demos/02-why-tell.gif" alt="Sentence-shaped source code followed by its actual runtime output." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/02-why-tell.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-Download the executable for your operating system from the `releases/` folder or the GitHub Actions build artifact.
 
-| File | Platform |
+- **Readable by design.** Statements such as `Let total be 0.` and `For each item in items:` put intent close to the code.
+- **Still a programming language.** Functions, recursion, closures, collections, modules, classes, error handling and source diagnostics are part of the implementation.
+- **Native execution.** Run ordinary Tell programs with a self-contained Go binary; Python is not needed for the core runtime.
+- **More than one execution path.** Interpret source, compile a supported subset to portable bytecode, or experiment with a small native JIT tier.
+- **Reuse existing ecosystems.** Optional Python and JavaScript bridges let Tell call functions from installed modules.
+
+## Quick start
+
+<p align="center">
+  <a href="assets/demos/03-quick-start.mp4">
+    <img src="assets/demos/03-quick-start.gif" alt="Version check, source validation and running a first program." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/03-quick-start.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+### 1. Get the native executable
+
+Prebuilt Go runtime binaries are included for six OS/CPU combinations:
+
+| Platform | Binary |
 |---|---|
-| `tell-linux-amd64` | Linux x86-64 |
-| `tell-linux-arm64` | Linux ARM64 |
-| `tell-darwin-amd64` | macOS Intel |
-| `tell-darwin-arm64` | macOS Apple Silicon |
-| `tell-windows-amd64.exe` | Windows x86-64 |
-| `tell-windows-arm64.exe` | Windows ARM64 |
+| Linux x86-64 | [tell-linux-amd64](releases/tell-linux-amd64) |
+| Linux ARM64 | [tell-linux-arm64](releases/tell-linux-arm64) |
+| macOS Intel | [tell-darwin-amd64](releases/tell-darwin-amd64) |
+| macOS Apple Silicon | [tell-darwin-arm64](releases/tell-darwin-arm64) |
+| Windows x86-64 | [tell-windows-amd64.exe](releases/tell-windows-amd64.exe) |
+| Windows ARM64 | [tell-windows-arm64.exe](releases/tell-windows-arm64.exe) |
 
-On Linux or macOS, make the file executable once, then run it:
+For example, download the Linux x86-64 binary:
 
-```bash
-chmod +x ./tell-linux-amd64
-./tell-linux-amd64 examples/hello.tell
-./tell-linux-amd64 repl
-./tell-linux-amd64 --check examples/features.tell
-./tell-linux-amd64 --version
+```sh
+curl -fL -o tell https://github.com/KernelGhost-gif/Tell-Code/raw/refs/heads/main/releases/tell-linux-amd64
+chmod +x tell
+./tell examples/hello.tell
 ```
 
-On Windows, run from PowerShell:
+On Windows, download [tell-windows-amd64.exe](releases/tell-windows-amd64.exe) and run:
 
 ```powershell
 .\tell-windows-amd64.exe examples\hello.tell
-.\tell-windows-amd64.exe repl
-.\tell-windows-amd64.exe --check examples\features.tell
-.\tell-windows-amd64.exe --version
 ```
 
-The executable is self-contained. It does not invoke Python, a shell, or a separately installed Go runtime. Use the matching OS/CPU build; macOS and Windows builds are cross-compiled in CI and should also be smoke-tested on those operating systems before a production release.
+The native executable does not need a separately installed Go or Python runtime. Python or Node.js is needed only when a program explicitly uses the corresponding interoperability bridge. Check the binary with `tell --version`. Verify downloaded files with the [SHA-256 checksums](releases/SHA256SUMS).
 
-The native runtime can compile the documented core subset to stack bytecode and run it:
-
-```text
-tell build examples/hello.tell
-tell run examples/hello.tbc
-```
-
-Use `tell build source.tell --output output.tbc` to choose the artifact path. The compiler supports functions, recursion, closures, core control flow, local modules embedded in the artifact, `Try`/`Raise`, and the initial class model with constructors, fields, methods, single inheritance, and overrides. `Finally` and other language features remain unsupported in bytecode; see the [CLI reference](docs/CLI_REFERENCE.md) for its exact subset and limits. [examples/compiled-objects.tell](examples/compiled-objects.tell) demonstrates an object program that can be run by either interpreter or compiled to bytecode by the native runtime.
-
-The Go runtime also accepts some TellC syntax: declarations such as `let number n be 1`, typed function headers such as `to f(number: n) out number:`, `=` for equality, and `end for`, `break`, and `continue`. Function parameter and return annotations are currently parsed but **not enforced** by the Go runtime. Its `number` and `decimal` types share the runtime's numeric representation. Other TellC features, including `object`, `switch`, collection type annotations, and multiple statements separated by semicolons, are not yet supported; TellC programs are not generally interchangeable with Go runtime programs.
-
-## Compile native executables with TellC
-
-TellC is an experimental C++ compiler that translates its typed dialect through LLVM into a native executable. Its dialect is separate from the dynamically typed language used by the Go and Python runtimes; programs are not necessarily interchangeable. For example:
-
-```tell
-to factorial(number: n) out number:
-    if n <= 1:
-        return 1
-    end if
-    return n * factorial(n - 1)
-end function
-
-let number result be factorial(5)
-say result
-```
-
-Declarations specify a type, function and method parameters use `type: name`, and every function declares a result with `out type` (or `out void`). The compiler checks initializers, arguments, and returns, and requires a value-returning function to return on every path. Built-in types include `number` (signed 64-bit integer), `decimal` (64-bit floating point), `text`, and `bool`. Newlines end statements; semicolons can separate statements on one line. Keywords and built-in type names are case insensitive; object type names are case sensitive.
-
-The executable backend supports typed functions, integer arithmetic, equality, `if` blocks, output and interpolation, and objects with fields and typed methods. Object members can be private (`own`) or public (`others`); see [the object example](TellC/examples/objects.tell). The parser accepts some constructs that the backend cannot yet compile, including assignment, loops, and lists. Decimal arithmetic, imports, and executable foreign calls are also unsupported. TellC reports unsupported syntax or compilation features instead of silently running them; see the [TellC guide](TellC/README.md) for the complete current scope.
-
-On Apple silicon, build the standalone compiler from the repository root with CMake, Ninja, Xcode command-line tools, and a matching LLVM 24 source tree:
+### 2. Try the CLI
 
 ```sh
-LLVM_SOURCE=/path/to/llvm-project ./scripts/build-tellc-macos.sh
-build/tellc-macos-arm64/tellc/tellc TellC/examples/factorial.tell -o factorial
-./factorial
+tell examples/hello.tell          # run a program
+tell check examples/features.tell # check without executing
+tell repl                         # interactive shell
+tell test examples                # run Tell source tests
+tell format examples/hello.tell   # format a source file
+tell --version                    # print the version
 ```
 
-The example prints `120`. The standalone compiler embeds LLVM code generation and the Mach-O linker; it and its output target macOS 11 or later. The [standalone Linux build](TellC/README.md#standalone-linux) produces static x86-64 and ARM64 compilers that can each emit executables for either architecture. Build details, dependencies, and tests are in the [TellC guide](TellC/README.md). `tellc source.tell` defaults to `a.out`; use `-o` to choose the output and `tellc --llvm-version` to inspect its LLVM version.
+The native REPL keeps variables and functions between entries, accepts multiline blocks, prints `Say` output immediately, and remembers the latest bare expression result as `_`.
 
-## Run the Python version
+### 3. Make a project
 
-Python 3.10 or newer is required for this runtime only.
-
-```bash
-python tell.py examples/hello.tell
-python -m tell run examples/hello.tell
-python -m tell check examples/hello.tell
-python -m tell run --max-call-depth 128 --max-loop-iterations 50000 examples/hello.tell
-cat examples/hello.tell | python -m tell run -
-python tell.py --check examples/features.tell
-python tell.py --version
+```sh
+tell new hello-world
+tell run hello-world/main.tell
+tell test hello-world
 ```
 
-Or install the package:
+`tell new` and `tell init` create a small project scaffold with a manifest, entrypoint, smoke test, and an empty `Lunafile` JSON package list. Optional package operations can be delegated to [Luna](https://github.com/Neonwave175/Luna) with `tell pkg`; see [Package Management](docs/PACKAGES.md).
 
-```bash
-python -m pip install .
-tell examples/hello.tell
-```
+## The language
 
-## Desktop IDE
+<p align="center">
+  <a href="assets/demos/04-the-language.mp4">
+    <img src="assets/demos/04-the-language.gif" alt="The language-core example and a real recursive Tell function." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/04-the-language.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-Tell includes a Python Tk desktop IDE with a tabbed `.tell` editor, line numbers, syntax colours, block-aware indentation, file open/save, Find, and a persistent interactive shell. Run, syntax check, bytecode build, and project tests invoke the native Go runtime when it is available. The Python runtime is the fallback. The IDE is optional and does not change the standalone native runtime.
 
-```powershell
-python -m tell ide
-```
+Tell keeps common operations approachable while allowing familiar symbols in expressions.
 
-After installing Tell with `python -m pip install .`, launch it with `tell-ide` (or `tell ide`). Tkinter is included with the standard Windows Python installer; on some Linux distributions install `python3-tk`. See the [IDE guide](docs/IDE.md) for shortcuts and runtime selection.
-
-## Language features
-
-| Feature | Native Go runtime | Python runtime |
-|---|---:|---:|
-| Variables and assignment | Yes | Yes |
-| Arithmetic and word operators | Yes | Yes |
-| Text interpolation | Yes | Yes |
-| If / otherwise-if / otherwise | Yes | Yes |
-| While, repeat, for-each loops | Yes | Yes |
-| Functions and recursion | Yes | Yes |
-| Named arguments for Tell-defined functions, constructors, methods | Yes | Yes |
-| Default and variadic function parameters | Yes | Yes |
-| Unicode identifiers (letters, numbers, underscore) | Yes | Yes |
-| Persistent multiline REPL | Yes | Yes |
-| Lists and dictionaries | Yes | Yes |
-| Multiple assignment and eager functional collections | Yes | Yes |
-| Input and output | Yes | Yes |
-| Basic file read/write/append | Yes | Yes |
-| Try / error handling | Yes | Yes |
-| Math, random, JSON, statistics, date/time libraries | Core functions | Python-backed allowlist |
-| Full Python module ecosystem | Optional Python process bridge | Python imports in-process |
-| JavaScript/Node.js module functions | Optional Node.js process bridge | Optional Node.js process bridge |
-| Constructors, fields, instance methods, single inheritance | Yes | Yes |
-| Local `.tell` modules with public exports and import caching | Yes | Yes |
-| Static methods, access modifiers, multiple inheritance | Planned | Planned |
-| Async, package manager | Planned | Planned |
-
-The native and Python runtimes aim to share the same core syntax. The Python runtime currently has a broader set of built-ins and standard-library behavior. This is an evolving language, not a claim of complete Python compatibility.
-
-## Syntax guide
-
-### Variables and output
-
-```tell
-Let score be 10.
-Set score to score plus 5.
-Say "Your score is {score}.".
-```
-
-### Expressions
-
-| Tell phrase | Meaning |
+| Tell syntax | Meaning |
 |---|---|
-| `a plus b` | Addition |
-| `a minus b` | Subtraction |
-| `a times b` | Multiplication |
-| `a divided by b` | Division |
-| `a modulo b` | Remainder |
-| `a to the power of b` | Exponentiation |
-| `a is equal to b` | Equality |
-| `a is not equal to b` | Inequality |
-| `a is greater than b` | Greater than |
-| `a is at least b` | Greater than or equal to |
-| `a is less than b` | Less than |
-| `a is at most b` | Less than or equal to |
-| `a and b`, `a or b`, `not a` | Boolean logic |
+| `Let score be 10.` | Declare a variable |
+| `Set score to score plus 5.` | Update a value |
+| `Say "Hello".` | Print output |
+| `If ready:` / `Otherwise:` | Branch |
+| `For each item in items:` | Iterate |
+| `Repeat 3 times:` | Repeat |
+| `To greet(name):` | Define a function |
+| `Give back value.` | Return |
+| `Use the module "helpers.tell" as helpers.` | Import a local module |
 
-The shorthand `count is 3` is also accepted. Ordinary arithmetic symbols are accepted too.
+Word operators and conventional operators can be used together:
 
-### Decisions
+| Tell | Equivalent |
+|---|---|
+| `a plus b` | `a + b` |
+| `a times b` | `a * b` |
+| `a divided by b` | `a / b` |
+| `a is equal to b` | `a == b` |
+| `a is at least b` | `a >= b` |
+| `a and b` / `a or b` / `not a` | Boolean logic |
 
-```tell
-If temperature is greater than 30:
-    Say "It is hot.".
-Otherwise:
-    Say "It is not too hot.".
-End if.
-```
-
-### Loops
+A slightly bigger example:
 
 ```tell
-Repeat 3 times:
-    Say "Round {the current repetition number}.".
-End repeat.
-
-For each colour in ["red", "green", "blue"]:
-    Say colour.
-End loop.
-
-While count is less than 5:
-    Set count to count plus 1.
-End while.
-```
-
-Use `Stop this loop.` to break, or `Skip to the next repetition.` to continue.
-
-### Functions
-
-```tell
-To add(first, second):
-    Give back first plus second.
+To average(values):
+    Let total be 0.
+    For each value in values:
+        Set total to total plus value.
+    End loop.
+    Give back total divided by len(values).
 End function.
 
-Let total be the result of add with 4 and 8.
-Say total.
+Let scores be [12, 18, 24, 30].
+Let result be the result of average with scores.
+Say "Average score: {result}."
 ```
 
-Parameters may also be written as `To add with first and second:`. Functions can call themselves recursively.
+Explore [more examples](examples/) or read the [language specification](docs/LANGUAGE_SPECIFICATION.md) for the exact grammar and implemented behavior.
 
-### Input and collections
+## What you get
+
+<p align="center">
+  <a href="assets/demos/05-what-you-get.mp4">
+    <img src="assets/demos/05-what-you-get.gif" alt="Functions, collections, modules and object-oriented examples executing." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/05-what-you-get.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+| Area | Available today |
+|---|---|
+| Core language | Variables, expressions, branches, loops, functions, recursion, closures and collections |
+| Data structures | Lists, tuples, sets, dictionaries, slicing and multiple assignment |
+| Objects | Constructors, fields, instance methods, single inheritance and overrides |
+| Modules | Relative local `.tell` imports with public exports and import caching |
+| Errors and tests | `Try` / `Raise`, source diagnostics, `Check that` and a Tell source-test runner |
+| Standard library | Math, random, statistics, JSON, date/time and CSV APIs, with runtime-specific differences |
+| CLI | Run, check, format, test, REPL, project scaffolding and bytecode build |
+| Packages | Embedded cross-language catalogue with search, info, add and optional Luna install, remove, list, update and manifest sync |
+| Type checks | Optional conservative checks for statically knowable declarations and values |
+
+See [Collections](docs/COLLECTIONS.md), [Objects and Classes](docs/OBJECTS_AND_CLASSES.md), and the [Standard Library](docs/STANDARD_LIBRARY.md) for details.
+
+## How it works
+
+<p align="center">
+  <a href="assets/demos/06-how-it-works.mp4">
+    <img src="assets/demos/06-how-it-works.gif" alt="Interpreter execution, AOT bytecode compilation and the native JIT." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/06-how-it-works.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+The Go runtime is the primary implementation. The execution options are deliberately different:
+
+| Path | What it does | Current boundary |
+|---|---|---|
+| Interpreter | Executes Tell source directly | Default and broadest Go-runtime path |
+| AOT bytecode | Compiles a supported subset into versioned `.tbc` files | Runs on the Go VM; not a standalone native executable |
+| Native JIT | Compiles eligible hot typed numeric functions | Initial Linux x86-64 subset; unsupported functions fall back |
+
+Try the experimental JIT path with the included typed example:
+
+```sh
+tell --typed --engine jit native/examples/jit-numeric.tell
+tell --typed --engine auto --jit-threshold 24 --jit-stats native/examples/jit-numeric.tell
+```
+
+The first JIT backend is intentionally narrow: it targets eligible straight-line numeric functions with explicit `number` or `decimal` signatures. It does not compile arbitrary Tell programs. The [execution-engine guide](docs/EXECUTION_ENGINES.md) describes the supported operations, fallback rules and benchmark limits.
+
+### Optional Python and JavaScript bridges
+
+Tell can call public functions from installed Python and Node.js modules:
 
 ```tell
-Ask "What is your name? " and save the answer as name.
-Let colours be ["red", "blue"].
-Add "green" to colours.
-Remove "red" from colours.
-Set the item at position 0 in colours to "purple".
+Use the Python library called statistics as stats.
+Say stats.mean([12, 18, 24, 30]).
 
-Let profile be {"name": "Ada", "age": 36}.
-Set the key "age" in profile to 37.
-Say profile["age"].
-
-Let width, height be [640, 480].
-Set width, height to [800, 600].
-Say [width, height].
+Use the JavaScript library called node:path as paths.
+Say paths.basename("/projects/tell/main.tell").
 ```
 
-Built-ins include `len`, `range`, `sum`, `min`, `max`, `sorted`, `reversed`, `map`, `filter`, `reduce`, `abs`, `round`, `average`, `first`, `last`, `any`, `all`, `type_of`, `random_number`, `number`, `sqrt`, `floor`, and `ceiling`. See the [collections guide](docs/COLLECTIONS.md) for the shared functional operations and their semantics.
+The host runtimes and packages must already be installed. Calls cross a JSON boundary and execute in separate processes. This is interoperability—not a universal foreign-language runtime. See [Interoperability](docs/INTEROPERABILITY.md).
 
-### Standard libraries
+## The wider Tell toolchain
 
-The native runtime provides these standard libraries:
+<p align="center">
+  <a href="assets/demos/07-the-wider-tell-toolchain.mp4">
+    <img src="assets/demos/07-the-wider-tell-toolchain.gif" alt="The native Go runtime, TellC, Tell Studio and the compatibility runtime." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/07-the-wider-tell-toolchain.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-```tell
-Use the math library as maths.
-Say maths.sqrt(144).
 
-Use the json library.
-Let data be json.loads("{\"answer\": 42}").
-Say data["answer"].
-```
+The repository contains several related projects. They have different maturity levels and language boundaries.
 
-Both runtimes provide the `csv` module with `parse(text)` and `stringify(rows)` operations. CSV values are text cells and stringify uses LF line endings. The standard-library modules are `math`, `random`, `statistics`, `json`, `datetime`, and `csv`; exact exports can vary between runtimes. See the [standard library reference](docs/STANDARD_LIBRARY.md).
+### Tell — native Go runtime
 
-Tell files can also import another `.tell` file relative to the importing source file:
+The recommended way to run and develop ordinary Tell programs. It contains the parser, interpreter, CLI, REPL, bytecode compiler/VM and initial JIT tier.
 
-```tell
-Use the module "helpers.tell" as helpers.
-Say helpers.triple(7).
-```
+### TellC — experimental LLVM compiler
 
-Imports execute once per interpreter and export public top-level names. Names beginning with `_` are private. Circular imports are rejected. `tell build` compiles and embeds local module dependencies recursively, so a `.tbc` artifact does not need the source modules at runtime. See the [module guide](docs/MODULES.md) and [CLI reference](docs/CLI_REFERENCE.md). There is no package registry or dependency installer.
+TellC is a separate C++17 compiler for a strongly typed Tell dialect. It generates LLVM IR and can produce native executables; supported configurations also provide JIT execution. Its syntax and type model are distinct from the Go runtime's dynamic language. Programs are not automatically interchangeable.
 
-### Files
+TellC can call compatible prebuilt C/C++ libraries through C-ABI wrappers. It does not compile arbitrary C++ source or expose C++ classes and templates directly. See [TellC](TellC/README.md) and its [build guide](TellC/docs/BUILDING.md).
 
-```tell
-Write "Hello from Tell!" to the file "hello.txt".
-Read the file "hello.txt" into message.
-Say message.
-Append " Another line." to the file "hello.txt".
-```
+### Tell Studio — early desktop editor
 
-File paths are relative to the folder from which Tell is launched. Only run programs you trust, especially when they read or write files.
+Tell Studio is a Rust/GPUI editor foundation. It currently opens one Tell file, supports basic editing and saving, and runs the file through the native Go CLI. Multi-tab projects, syntax highlighting, diagnostics, undo/redo, LSP integration and debugging remain future work. See [Tell Studio](studio/README.md).
 
-### Error handling
+### Legacy Python runtime
 
-```tell
-Try:
-    Let answer be 10 divided by 0.
-If something goes wrong:
-    Say "Something went wrong: {error_message}".
-End try.
-```
+The Python implementation remains as a deprecated compatibility path. New language features target the Go runtime.
 
-## Build from source
+## Examples worth opening
 
-Create a project with `tell new hello-world`, then run `tell run hello-world/main.tell` and `tell test hello-world`. Use `tell init` to scaffold files in the current directory.
+<p align="center">
+  <a href="assets/demos/08-examples-worth-opening.mp4">
+    <img src="assets/demos/08-examples-worth-opening.gif" alt="A sequence of checked-in Tell examples run by the native CLI." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/08-examples-worth-opening.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-### Build the native executable for your current OS
 
-Install Go 1.22 or newer, then:
+| Example | Demonstrates |
+|---|---|
+| [hello.tell](examples/hello.tell) | Minimal program |
+| [language-core.tell](examples/language-core.tell) | Core syntax |
+| [features.tell](examples/features.tell) | Functions, loops, decisions and math |
+| [factorial.tell](examples/factorial.tell) | Recursion |
+| [guessing_game.tell](examples/guessing_game.tell) | Interactive input |
+| [sets.tell](examples/sets.tell) and [tuples.tell](examples/tuples.tell) | Collections |
+| [modules.tell](examples/modules.tell) | Local modules |
+| [python_interop.tell](examples/python_interop.tell) and [javascript_interop.tell](examples/javascript_interop.tell) | Foreign-language bridges |
+| [native-typed.tell](native/examples/native-typed.tell) | Typed Go dialect |
+| [jit-numeric.tell](native/examples/jit-numeric.tell) | JIT-eligible numeric function |
 
-```bash
+## Documentation
+
+<p align="center">
+  <a href="assets/demos/09-documentation.mp4">
+    <img src="assets/demos/09-documentation.gif" alt="The actual language specification, execution-engine guide and CLI docs." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/09-documentation.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+| Guide | Description |
+|---|---|
+| [Language specification](docs/LANGUAGE_SPECIFICATION.md) | Grammar and portable core |
+| [Typed Tell](docs/TYPED_TELL.md) | Opt-in typed dialect on the Go runtime |
+| [CLI reference](docs/CLI_REFERENCE.md) | Commands, flags and REPL |
+| [Execution engines](docs/EXECUTION_ENGINES.md) | Interpreter, bytecode VM and JIT |
+| [Collections](docs/COLLECTIONS.md) | Collection operations and semantics |
+| [Standard library](docs/STANDARD_LIBRARY.md) | Built-in modules and APIs |
+| [Modules](docs/MODULES.md) | Local module imports and exports |
+| [Interoperability](docs/INTEROPERABILITY.md) | Python and Node.js bridges |
+| [Objects and classes](docs/OBJECTS_AND_CLASSES.md) | Implemented object model |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime design and boundaries |
+| [Security](docs/SECURITY.md) | Execution effects and limitations |
+| [Engineering audit](docs/ENGINEERING_AUDIT.md) | Verified gaps and engineering notes |
+
+## Build and test
+
+<p align="center">
+  <a href="assets/demos/10-build-and-test.mp4">
+    <img src="assets/demos/10-build-and-test.gif" alt="Go package tests, vet checks and Tell source tests." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/10-build-and-test.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+Install Go 1.22 or newer to build the native runtime:
+
+```sh
 cd native
 go test ./...
+go vet ./...
 go build -o tell ./cmd/tell
 ./tell ../examples/hello.tell
 ```
 
-### Cross-compile all supported binaries from Linux, macOS, or WSL
+From the repository root, cross-build the six Go binaries:
 
-Install Go 1.22 or newer and run:
-
-```bash
+```sh
 ./scripts/build-all.sh
 ```
 
-The script uses `CGO_ENABLED=0`, so the outputs do not depend on a C runtime or external Go installation. It creates the six executables in `releases/` and writes a `SHA256SUMS` file.
+The script uses `CGO_ENABLED=0` and writes Linux, macOS and Windows amd64/arm64 binaries, checksums, an SPDX software bill of materials and third-party notices to `releases/`.
 
-### Run the tests
+Run the broader test suites:
 
-```bash
-./scripts/test-native.sh
-python -m unittest discover -s tests -v
+```sh
+# Go runtime
+cd native && go test ./... && go test -race ./... && go vet ./...
+
+# Python compatibility runtime and project tests
+cd .. && python -m unittest discover -s tests -v
+
+# Tell source-level tests
+./releases/tell-linux-amd64 test examples
 ```
 
-Tell source tests use `Check that expression.` assertions and filenames ending in `_test.tell`. Run `python -m tell test` or `tell test` to discover them below the current directory; pass a directory or a single `.tell` file to narrow the run.
+## Project status
 
-The Python command above tests the preserved Python implementation; it is not required to run native Tell programs.
+<p align="center">
+  <a href="assets/demos/11-project-status.mp4">
+    <img src="assets/demos/11-project-status.gif" alt="Repository history, engineering audit and current native runtime version." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/11-project-status.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-## Project layout
 
-```text
-Tell-Code/
-├── .github/workflows/      # Native CI and cross-platform builds
-├── examples/               # Sample .tell programs
-├── native/                 # Standalone Go runtime and tests
-│   ├── cmd/tell/            # Native CLI entry point
-│   └── internal/tell/       # Parser, evaluator, and runtime
-├── TellC/                  # Experimental LLVM compiler and typed dialect
-├── scripts/                # Build and test helpers
-├── tell/                   # Python interpreter
-├── tests/                  # Python interpreter tests
-├── releases/                   # Prebuilt native executables
-├── tell.py                 # Python convenience launcher
-└── pyproject.toml           # Python package metadata
-```
+Tell is actively evolving. The current focus is improving grammar and cross-runtime conformance, expanding the bytecode VM, growing the JIT's supported subset, and developing TellC and Tell Studio.
 
-The supported core is described in [`docs/LANGUAGE_SPECIFICATION.md`](docs/LANGUAGE_SPECIFICATION.md), with the [CLI reference](docs/CLI_REFERENCE.md), [collections guide](docs/COLLECTIONS.md), [standard library reference](docs/STANDARD_LIBRARY.md), [variable and runtime type behavior](docs/VARIABLES_AND_TYPES.md), and the implemented object subset in [`docs/OBJECTS_AND_CLASSES.md`](docs/OBJECTS_AND_CLASSES.md). Architecture, security boundaries, and known gaps are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SECURITY.md`](docs/SECURITY.md), and [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md). The shared programs in `conformance/core.json` run in both runtime test suites.
+A few things are **not** implemented yet: Tell has no native package engine or dependency resolver (package builds and installs use the optional Luna backend and curated catalogue), debugger or complete language server. The native bytecode compiler supports a documented subset, and the JIT supports only a narrow numeric subset. The Python runtime is deprecated. The [engineering audit](docs/ENGINEERING_AUDIT.md) tracks known gaps.
 
-Tagging a version as `v*` runs both test suites, cross-builds the six native targets, generates checksums, and publishes a GitHub Release using the workflow's `GITHUB_TOKEN` with `contents: write` permission.
+Tell is an interpreter, **not a sandbox**. Programs and foreign modules run with the permissions of the user who launches them. Do not execute untrusted code as if it were isolated; read the [security notes](docs/SECURITY.md).
 
-## Roadmap
+## Contributing
 
-- **0.2:** Native runtime and multi-platform standalone binaries.
-- **0.3:** Stronger grammar, better diagnostics, more consistent standard-library behavior.
-- **0.4:** Deliver a fully working LLVM based compiler that runs Tell programs with just in time (JIT) compilation and builds standalone executables with ahead of time (AOT) compilation.
-- **0.5:** Package manager and debugger.
-- **0.6:** Extend the class model with access controls and static members, and expand the compatibility suite.
+<p align="center">
+  <a href="assets/demos/12-contributing.mp4">
+    <img src="assets/demos/12-contributing.gif" alt="The validation and test commands used before a change is submitted." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/12-contributing.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
-Tell is designed to make programming more approachable without making the language depend on guesswork. Its syntax is intentionally sentence-like, but constrained enough that every instruction has a predictable meaning.
+
+Language ideas, examples, bug reports, documentation improvements and code contributions are welcome.
+
+1. Read the [language specification](docs/LANGUAGE_SPECIFICATION.md) before changing syntax.
+2. Check the [engineering audit](docs/ENGINEERING_AUDIT.md) for known limitations.
+3. Add tests for behavior changes and run the relevant Go and Python suites.
+4. Keep experimental features and unsupported syntax clearly identified.
+
+Open an [issue](https://github.com/KernelGhost-gif/Tell-Code/issues) or submit a [pull request](https://github.com/KernelGhost-gif/Tell-Code/pulls).
+
+---
+
+<div align="center">
+
+**Interested in Tell?** Try an example, open an issue, or [give the project a star](https://github.com/KernelGhost-gif/Tell-Code/stargazers).
+
+</div>
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+<p align="center">
+  <a href="assets/demos/13-license.mp4">
+    <img src="assets/demos/13-license.gif" alt="The repository's MIT license and third-party notices." width="100%">
+  </a>
+</p>
+<p align="right"><sub><a href="assets/demos/13-license.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
+
+
+Tell is released under the [MIT License](LICENSE).

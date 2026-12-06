@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-
 const maxLoopIterations = 1_000_000
 const maxFunctionCallDepth = 64
 
@@ -24,11 +23,11 @@ func DefaultExecutionLimits() ExecutionLimits {
 }
 
 type Error struct {
-	Kind string
-	Message string
+	Kind     string
+	Message  string
 	Filename string
-	Line int
-	Column int
+	Line     int
+	Column   int
 }
 
 // tupleValue is an immutable, ordered Tell sequence distinct from mutable lists.
@@ -50,12 +49,16 @@ func fail(format string, args ...any) error {
 // Nested expression errors keep their more precise location.
 
 func ioFailure(err error) error {
-	if err == nil { return nil }
-	return &Error{Kind:"IOError", Message:err.Error()}
+	if err == nil {
+		return nil
+	}
+	return &Error{Kind: "IOError", Message: err.Error()}
 }
 
 func ioFailureAt(err error, filename string, expression expression) error {
-	if err == nil { return nil }
+	if err == nil {
+		return nil
+	}
 	line, column := expressionPosition(expression)
 	if line > 0 && column > 0 {
 		return withSourceLocation(ioFailure(err), filename, line, column)
@@ -77,16 +80,18 @@ func withSourceLocation(err error, filename string, line, column int) error {
 			return err
 		}
 	}
-	return &Error{Kind:kind, Message:message, Filename:filename, Line:line, Column:column}
+	return &Error{Kind: kind, Message: message, Filename: filename, Line: line, Column: column}
 }
 
 type node struct {
 	kind, text               string
 	line, column             int
-	conditionColumnOffset   int
+	conditionColumnOffset    int
 	condition, name, base    string
 	conditionExpr            expression
 	params                   []string
+	paramTypes               []string
+	returnType               string
 	body, otherwise, handler []node
 	simple                   *simpleStatement
 }
@@ -307,10 +312,12 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		if separated {
 			name, annotation, annotated := splitFoldOnce(binding, " as ")
 			if !annotated {
-				name = binding
-				fields := strings.Fields(binding)
-				if len(fields) == 2 && identifier(fields[0]) && identifier(fields[1]) {
-					annotation, name, annotated = fields[0], fields[1], true
+				// Also accept type-first declarations such as "Let number count be 3".
+				parts := strings.Fields(binding)
+				if len(parts) == 2 && identifier(parts[0]) && identifier(parts[1]) {
+					annotation, name, annotated = parts[0], parts[1], true
+				} else {
+					name = binding
 				}
 			}
 			if strings.Contains(binding, ",") && !annotated {
@@ -336,18 +343,26 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 				{"key ", " in "},
 			} {
 				argument, isPhrase := prefixFold(name, phrase.prefix)
-				if !isPhrase { continue }
+				if !isPhrase {
+					continue
+				}
 				indexText, collectionName, hasIn := splitFoldOnce(argument, phrase.delimiter)
-				if !hasIn || !identifier(collectionName) { continue }
+				if !hasIn || !identifier(collectionName) {
+					continue
+				}
 				parsedIndex, validIndex := parseExpression(indexText)
 				parsedValue, validValue := parseExpression(expressionText)
-				if !validIndex || !validValue { continue }
+				if !validIndex || !validValue {
+					continue
+				}
 				containerOffset := strings.LastIndex(source, collectionName)
-				if containerOffset < 0 { containerOffset = 0 }
+				if containerOffset < 0 {
+					containerOffset = 0
+				}
 				targetColumn := column + utf8.RuneCountInString(source[:containerOffset])
-				containerExpr := nameExpression{name:collectionName, line:line, column:targetColumn}
-				target := indexExpression{value:containerExpr, index:parsedIndex, line:line, column:targetColumn}
-				return &simpleStatement{kind:"set_index", source:name, target:target, expression:parsedValue, hasExpression:true}
+				containerExpr := nameExpression{name: collectionName, line: line, column: targetColumn}
+				target := indexExpression{value: containerExpr, index: parsedIndex, line: line, column: targetColumn}
+				return &simpleStatement{kind: "set_index", source: name, target: target, expression: parsedValue, hasExpression: true}
 			}
 			if strings.Contains(name, ",") {
 				if names, valid := parseLoopNames(name); valid && len(names) > 1 {
@@ -375,9 +390,13 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 	}
 	for _, prefix := range []string{"call ", "run "} {
 		rest, ok := prefixFold(source, prefix)
-		if !ok { continue }
+		if !ok {
+			continue
+		}
 		name, tail := firstWord(rest)
-		if !identifier(name) { continue }
+		if !identifier(name) {
+			continue
+		}
 		arguments := []callArgument{}
 		valid := true
 		if strings.TrimSpace(tail) != "" {
@@ -387,26 +406,33 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 			} else {
 				for _, argument := range splitAnd(argumentText) {
 					parsed, parsedOK := parseExpression(argument)
-					if !parsedOK { valid = false; break }
-					arguments = append(arguments, callArgument{value:parsed})
+					if !parsedOK {
+						valid = false
+						break
+					}
+					arguments = append(arguments, callArgument{value: parsed})
 				}
 			}
 		}
 		if valid {
 			nameOffset := strings.Index(source, name)
-			if nameOffset < 0 { nameOffset = len(prefix) }
-			callee := nameExpression{name:name, line:line, column:column+utf8.RuneCountInString(source[:nameOffset])}
+			if nameOffset < 0 {
+				nameOffset = len(prefix)
+			}
+			callee := nameExpression{name: name, line: line, column: column + utf8.RuneCountInString(source[:nameOffset])}
 			callOffset := strings.Index(strings.ToLower(source), strings.TrimSpace(prefix))
-			if callOffset < 0 { callOffset = 0 }
-			call := callExpression{callee:callee, args:arguments, line:line, column:column+utf8.RuneCountInString(source[:callOffset])}
-			return &simpleStatement{kind:"call", source:source, expression:call, hasExpression:true}
+			if callOffset < 0 {
+				callOffset = 0
+			}
+			call := callExpression{callee: callee, args: arguments, line: line, column: column + utf8.RuneCountInString(source[:callOffset])}
+			return &simpleStatement{kind: "call", source: source, expression: call, hasExpression: true}
 		}
 	}
 	if rest, ok := prefixFold(source, "remember "); ok {
 		expressionText, field, separated := splitFoldOnce(rest, " as this.")
 		if separated && identifier(field) {
 			if parsed, valid := parseExpression(expressionText); valid {
-				return &simpleStatement{kind:"remember_field", source:expressionText, names:[]string{field}, expression:parsed, hasExpression:true}
+				return &simpleStatement{kind: "remember_field", source: expressionText, names: []string{field}, expression: parsed, hasExpression: true}
 			}
 		}
 	}
@@ -446,7 +472,6 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		return statement
 	}
 
-
 	for _, operation := range []struct{ prefix, delimiter, kind string }{
 		{"add ", " to ", "add"},
 		{"remove ", " from ", "remove"},
@@ -455,7 +480,7 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 			valueText, targetName, separated := splitFoldOnce(rest, operation.delimiter)
 			if separated && identifier(targetName) {
 				if parsed, valid := parseExpression(valueText); valid {
-					return &simpleStatement{kind:operation.kind, names:[]string{targetName}, expression:parsed, hasExpression:true}
+					return &simpleStatement{kind: operation.kind, names: []string{targetName}, expression: parsed, hasExpression: true}
 				}
 			}
 		}
@@ -464,28 +489,46 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		pathText, alias, separated := splitFoldOnce(rest, " as ")
 		if separated && identifier(alias) {
 			if parsed, valid := parseExpression(pathText); valid {
-				return &simpleStatement{kind:"import_module", names:[]string{alias}, expression:parsed, hasExpression:true}
+				return &simpleStatement{kind: "import_module", names: []string{alias}, expression: parsed, hasExpression: true}
 			}
 		}
 	}
 
 	if rest, ok := prefixFold(source, "use the python library called "); ok {
 		moduleName, alias, hasAlias := splitFoldOnce(rest, " as ")
+		if !hasAlias {
+			moduleName = rest
+		}
 		moduleName = strings.TrimSpace(moduleName)
 		if _, err := newPythonModule(moduleName); err == nil {
-			if !hasAlias { alias = moduleName[strings.LastIndex(moduleName, ".")+1:] }
+			if !hasAlias {
+				if strings.HasSuffix(strings.ToLower(moduleName), ".py") {
+					base := moduleName
+					if separator := strings.LastIndexAny(base, "/\\"); separator >= 0 {
+						base = base[separator+1:]
+					}
+					alias = base[:len(base)-3]
+				} else {
+					alias = moduleName[strings.LastIndex(moduleName, ".")+1:]
+				}
+			}
 			if identifier(alias) {
-				return &simpleStatement{kind:"import_python", source:moduleName, names:[]string{alias}}
+				return &simpleStatement{kind: "import_python", source: moduleName, names: []string{alias}}
 			}
 		}
 	}
 	if rest, ok := prefixFold(source, "use the javascript library called "); ok {
 		moduleName, alias, hasAlias := splitFoldOnce(rest, " as ")
+		if !hasAlias {
+			moduleName = rest
+		}
 		moduleName = strings.TrimSpace(moduleName)
 		if module, err := newJavaScriptModule(moduleName); err == nil {
-			if !hasAlias { alias = defaultJavaScriptAlias(moduleName) }
+			if !hasAlias {
+				alias = defaultJavaScriptAlias(moduleName)
+			}
 			if identifier(alias) {
-				return &simpleStatement{kind:"import_javascript", source:module.name, names:[]string{alias}}
+				return &simpleStatement{kind: "import_javascript", source: module.name, names: []string{alias}}
 			}
 		}
 	}
@@ -501,12 +544,14 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 			}
 			library := strings.ToLower(strings.ReplaceAll(requested, " ", ""))
 			switch library {
-			case "mathematics": library = "math"
-			case "dateandtime", "dates": library = "datetime"
+			case "mathematics":
+				library = "math"
+			case "dateandtime", "dates":
+				library = "datetime"
 			}
 			if requested != "" && aliasOK && identifier(strings.ReplaceAll(requested, " ", "")) {
 				if _, err := moduleValue(library); err == nil {
-					return &simpleStatement{kind:"import_library", source:library, names:[]string{alias}}
+					return &simpleStatement{kind: "import_library", source: library, names: []string{alias}}
 				}
 			}
 		}
@@ -516,7 +561,7 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 			prompt, name, separated := splitFoldOnce(rest, delimiter)
 			if separated && identifier(name) {
 				if parsed, valid := parseExpression(prompt); valid {
-					return &simpleStatement{kind:"ask", names:[]string{name}, expression:parsed, hasExpression:true}
+					return &simpleStatement{kind: "ask", names: []string{name}, expression: parsed, hasExpression: true}
 				}
 			}
 		}
@@ -525,7 +570,7 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		pathText, name, separated := splitFoldOnce(rest, " into ")
 		if separated && identifier(name) {
 			if parsed, valid := parseExpression(pathText); valid {
-				return &simpleStatement{kind:"read_file", names:[]string{name}, expression:parsed, hasExpression:true}
+				return &simpleStatement{kind: "read_file", names: []string{name}, expression: parsed, hasExpression: true}
 			}
 		}
 	}
@@ -539,7 +584,7 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 				valueExpr, validValue := parseExpression(valueText)
 				pathExpr, validPath := parseExpression(pathText)
 				if validValue && validPath {
-					return &simpleStatement{kind:operation.kind, expression:valueExpr, target:pathExpr, hasExpression:true, hasTarget:true}
+					return &simpleStatement{kind: operation.kind, expression: valueExpr, target: pathExpr, hasExpression: true, hasTarget: true}
 				}
 			}
 		}
@@ -662,89 +707,130 @@ func newSetValue(values []any) setValue {
 	return result
 }
 
-func parseConstructorHeader(header string) (name string, params []string, ok bool) {
+func parseConstructorHeader(header string) (name string, params, paramTypes []string, ok bool) {
 	rest, ok := prefixFold(header, "when creating ")
 	if !ok {
-		return "", nil, false
+		return "", nil, nil, false
 	}
-	articleRest := rest
-	rest, hasArticle := prefixFold(articleRest, "an ")
+	rest, hasArticle := prefixFold(rest, "an ")
 	if !hasArticle {
-		rest, hasArticle = prefixFold(articleRest, "a ")
+		rest, hasArticle = prefixFold(header[len("when creating "):], "a ")
 	}
 	if !hasArticle {
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	name, tail := firstWord(rest)
 	if !identifier(name) {
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	if tail != "" {
 		tail, ok = prefixFold(tail, "with ")
 		if !ok {
-			return "", nil, false
+			return "", nil, nil, false
 		}
-		params = splitAnd(tail)
-		for index, param := range params {
-			parsed, valid := parseParameterText(param)
-			if !valid {
-				return "", nil, false
+		parts := splitAnd(tail)
+		typed := len(parts) > 0 && strings.Contains(parts[0], ":")
+		for _, parameter := range parts {
+			if typed {
+				typeName, parameterName, separated := splitFoldOnce(parameter, ":")
+				if !separated || !identifier(typeName) || !identifier(parameterName) {
+					return "", nil, nil, false
+				}
+				params = append(params, parameterName)
+				paramTypes = append(paramTypes, typeName)
+			} else {
+				parsed, valid := parseParameterText(parameter)
+				if !valid {
+					return "", nil, nil, false
+				}
+				params = append(params, parsed)
+				paramTypes = append(paramTypes, "")
 			}
-			params[index] = parsed
 		}
 		if !validParameters(params) {
-			return "", nil, false
+			return "", nil, nil, false
 		}
 	}
-	return name, params, true
+	return name, params, paramTypes, true
 }
 
-func parseFunctionHeader(header string) (name string, params []string, ok bool) {
+func parseFunctionHeader(header string) (name string, params, paramTypes []string, returnType string, ok bool) {
 	rest, ok := prefixFold(header, "to ")
 	if !ok {
 		rest, ok = prefixFold(header, "define a function called ")
 	}
 	if !ok {
-		return "", nil, false
+		return "", nil, nil, "", false
 	}
 	name, tail := firstWord(rest)
 	if !identifier(name) {
-		return "", nil, false
+		return "", nil, nil, "", false
 	}
-	if strings.HasPrefix(tail, "(") && strings.Contains(tail, ")") {
-		close := strings.LastIndex(tail, ")")
+
+	if strings.HasPrefix(tail, "(") {
+		close := strings.Index(tail, ")")
+		if close < 0 {
+			return "", nil, nil, "", false
+		}
+		inner := strings.TrimSpace(tail[1:close])
 		suffix := strings.TrimSpace(tail[close+1:])
 		if suffix != "" {
-			result, valid := prefixFold(suffix, "out ")
-			if !valid || !identifier(result) { return "", nil, false }
+			resultType, hasOut := prefixFold(suffix, "out ")
+			if !hasOut || !identifier(resultType) {
+				return "", nil, nil, "", false
+			}
+			returnType = resultType
 		}
-		tail = tail[:close+1]
-		inner := strings.TrimSpace(tail[1 : len(tail)-1])
 		if inner != "" {
-			params = splitTop(inner, ",")
+			parts := splitTop(inner, ",")
+			typed := strings.Contains(parts[0], ":")
+			for _, part := range parts {
+				if typed {
+					typeName, parameterName, separated := splitFoldOnce(part, ":")
+					if !separated || !identifier(typeName) || !identifier(parameterName) {
+						return "", nil, nil, "", false
+					}
+					params = append(params, parameterName)
+					paramTypes = append(paramTypes, typeName)
+				} else {
+					parsed, valid := parseParameterText(part)
+					if !valid {
+						return "", nil, nil, "", false
+					}
+					params = append(params, parsed)
+					paramTypes = append(paramTypes, "")
+				}
+			}
+			if !validParameters(params) {
+				return "", nil, nil, "", false
+			}
 		}
 	} else if tail != "" {
-		tail, ok = prefixFold(tail, "with ")
-		if !ok {
-			return "", nil, false
+		if resultType, hasOut := prefixFold(tail, "out "); hasOut {
+			if !identifier(resultType) {
+				return "", nil, nil, "", false
+			}
+			returnType = resultType
+		} else {
+			tail, hasWith := prefixFold(tail, "with ")
+			if !hasWith {
+				return "", nil, nil, "", false
+			}
+			parts := splitAnd(tail)
+			for _, part := range parts {
+				parsed, valid := parseParameterText(part)
+				if !valid {
+					return "", nil, nil, "", false
+				}
+				params = append(params, parsed)
+				paramTypes = append(paramTypes, "")
+			}
+			if !validParameters(params) {
+				return "", nil, nil, "", false
+			}
 		}
-		params = splitAnd(tail)
 	}
-	for index, param := range params {
-		if typeName, paramName, typed := strings.Cut(param, ":"); typed {
-			if !identifier(strings.TrimSpace(typeName)) || !identifier(strings.TrimSpace(paramName)) { return "", nil, false }
-			param = strings.TrimSpace(paramName)
-		}
-		parsed, valid := parseParameterText(param)
-		if !valid {
-			return "", nil, false
-		}
-		params[index] = parsed
-	}
-	if !validParameters(params) {
-		return "", nil, false
-	}
-	return name, params, true
+	return name, params, paramTypes, returnType, true
 }
 
 func stripOptionalThen(condition string) string {
@@ -757,7 +843,9 @@ func stripOptionalThen(condition string) string {
 
 func normalizeBlockLine(line string) string {
 	normalized := strings.ToLower(strings.TrimSpace(line))
-	if normalized == "end for" || normalized == "end for." { return "end loop." }
+	if normalized == "end for" || normalized == "end for." {
+		return "end loop."
+	}
 	if normalized == "else:" {
 		return "otherwise:"
 	}
@@ -872,7 +960,7 @@ func (p *parser) block(stops map[string]bool) ([]node, string, error) {
 			out = append(out, node{kind: "class", name: name, base: base, body: body, line: lineNo, column: p.columnAt(lineNo)})
 			continue
 		}
-		if name, params, ok := parseConstructorHeader(header); hasHeader && ok {
+		if name, params, paramTypes, ok := parseConstructorHeader(header); hasHeader && ok {
 			body, stop, err := p.block(map[string]bool{"end constructor.": true})
 			if err != nil {
 				return nil, "", err
@@ -880,7 +968,7 @@ func (p *parser) block(stops map[string]bool) ([]node, string, error) {
 			if stop != "end constructor." {
 				return nil, "", fail("constructor on line %d needs 'End constructor.'", lineNo)
 			}
-			out = append(out, node{kind: "constructor", name: name, params: params, body: body, line: lineNo, column: p.columnAt(lineNo)})
+			out = append(out, node{kind: "constructor", name: name, params: params, paramTypes: paramTypes, body: body, line: lineNo, column: p.columnAt(lineNo)})
 			continue
 		}
 		if condition, ok := prefixFold(header, "if "); hasHeader && ok && condition != "" {
@@ -929,7 +1017,7 @@ func (p *parser) block(stops map[string]bool) ([]node, string, error) {
 			out = append(out, node{kind: "for", name: strings.Join(loopNames, ","), condition: items, body: body, line: lineNo, column: p.columnAt(lineNo)})
 			continue
 		}
-		if name, params, ok := parseFunctionHeader(header); hasHeader && ok {
+		if name, params, paramTypes, returnType, ok := parseFunctionHeader(header); hasHeader && ok {
 			body, stop, err := p.block(map[string]bool{"end function.": true})
 			if err != nil {
 				return nil, "", err
@@ -937,7 +1025,7 @@ func (p *parser) block(stops map[string]bool) ([]node, string, error) {
 			if stop != "end function." {
 				return nil, "", fail("function %q on line %d needs 'End function.'", name, lineNo)
 			}
-			out = append(out, node{kind: "function", name: name, params: params, body: body, line: lineNo, column: p.columnAt(lineNo)})
+			out = append(out, node{kind: "function", name: name, params: params, paramTypes: paramTypes, returnType: returnType, body: body, line: lineNo, column: p.columnAt(lineNo)})
 			continue
 		}
 		if low == "try:" {
@@ -1126,4 +1214,3 @@ func splitTop(s, sep string) []string {
 	}
 	return append(out, strings.TrimSpace(s[start:]))
 }
-

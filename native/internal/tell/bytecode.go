@@ -43,13 +43,16 @@ type BytecodeModule struct {
 
 // BytecodeFunction stores a separately compiled function body and its signature.
 type BytecodeFunction struct {
-	Name         string                `json:"name"`
-	Parameters   []string              `json:"parameters"`
-	Defaults     []int                 `json:"default_functions,omitempty"`
+	Name           string                `json:"name"`
+	Parameters     []string              `json:"parameters"`
+	ParameterTypes []string              `json:"parameter_types,omitempty"`
+	ReturnType     string                `json:"return_type,omitempty"`
+	Defaults       []int                 `json:"default_functions,omitempty"`
 	Variadic     int                   `json:"variadic_index,omitempty"`
 	HasVariadic  bool                  `json:"has_variadic,omitempty"`
 	Receiver     bool                  `json:"receiver,omitempty"`
 	Instructions []BytecodeInstruction `json:"instructions"`
+	jitKey       [32]byte
 }
 
 // BytecodeClass describes the constructor and methods for a compiled Tell class.
@@ -162,7 +165,7 @@ func (c *bytecodeCompiler) statements(nodes []node) error {
 		c.line = statement.line
 		switch statement.kind {
 		case "function":
-			index, err := c.compileFunction(statement.name, statement.params, statement.body, false)
+			index, err := c.compileFunction(statement.name, statement.params, statement.paramTypes, statement.returnType, statement.body, false)
 			if err != nil {
 				return err
 			}
@@ -173,7 +176,7 @@ func (c *bytecodeCompiler) statements(nodes []node) error {
 			compiledClass := BytecodeClass{Name: statement.name, Base: statement.base, Methods: map[string]int{}}
 			hasConstructor := false
 			for _, member := range statement.body {
-				index, err := c.compileFunction(member.name, member.params, member.body, true)
+				index, err := c.compileFunction(member.name, member.params, member.paramTypes, member.returnType, member.body, true)
 				if err != nil {
 					return err
 				}
@@ -299,7 +302,7 @@ func (c *bytecodeCompiler) statements(nodes []node) error {
 	return nil
 }
 
-func (c *bytecodeCompiler) compileFunction(name string, params []string, body []node, receiver bool) (int, error) {
+func (c *bytecodeCompiler) compileFunction(name string, params, parameterTypes []string, returnType string, body []node, receiver bool) (int, error) {
 	parameterNames := make([]string, len(params))
 	defaultFunctions := make([]int, len(params))
 	hasDefaults := false
@@ -333,7 +336,7 @@ func (c *bytecodeCompiler) compileFunction(name string, params []string, body []
 	}
 	functionCompiler.emit("PUSH")
 	functionCompiler.emit("RETURN")
-	function := BytecodeFunction{Name: name, Parameters: parameterNames, Variadic: max(variadicIndex, 0), HasVariadic: variadicIndex >= 0, Receiver: receiver, Instructions: functionCompiler.code}
+	function := BytecodeFunction{Name: name, Parameters: parameterNames, ParameterTypes: append([]string(nil), parameterTypes...), ReturnType: returnType, Variadic: max(variadicIndex, 0), HasVariadic: variadicIndex >= 0, Receiver: receiver, Instructions: functionCompiler.code}
 	if hasDefaults {
 		function.Defaults = defaultFunctions
 	}
@@ -1147,43 +1150,71 @@ func RunBytecode(data []byte, filename string, input io.Reader, output io.Writer
 	return RunBytecodeWithLimits(data, filename, input, output, DefaultExecutionLimits())
 }
 
-// RunBytecodeWithLimits executes an artifact under the same resource limits as source execution.
+// RunBytecodeWithLimits executes an artifact with the portable bytecode interpreter.
 func RunBytecodeWithLimits(data []byte, filename string, input io.Reader, output io.Writer, limits ExecutionLimits) error {
+	_, err := RunBytecodeWithEngine(data, filename, input, output, limits, "interp", 24)
+	return err
+}
+
+// RunBytecodeWithEngine executes a .tbc artifact using the requested engine.
+// "jit" compiles eligible functions on first call; "auto" compiles them after
+// the hot threshold; unsupported functions continue through the interpreter.
+func RunBytecodeWithEngine(data []byte, filename string, input io.Reader, output io.Writer, limits ExecutionLimits, engine string, hotThreshold int) (EngineStats, error) {
+	var stats EngineStats
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	if !validExecutionEngine(engine) {
+		return stats, fail("unknown execution engine %q (expected interp, jit, or auto)", engine)
+	}
+	if engine == "jit" && !NativeJITAvailable() {
+		return stats, fail("native JIT is unavailable on this platform; use --engine interp or --engine auto")
+	}
+	if hotThreshold < 1 {
+		hotThreshold = 24
+	}
 	var program BytecodeProgram
 	if err := json.Unmarshal(data, &program); err != nil {
-		return fail("invalid bytecode: %v", err)
+		return stats, fail("invalid bytecode: %v", err)
 	}
 	if program.Format != bytecodeFormat || len(program.Instructions) == 0 {
-		return fail("unsupported or empty Tell bytecode artifact")
+		return stats, fail("unsupported or empty Tell bytecode artifact")
 	}
 	compiledModules := make(map[string]BytecodeProgram, len(program.Modules))
 	for _, module := range program.Modules {
 		if module.Path == "" || module.Program.Format != bytecodeFormat || len(module.Program.Instructions) == 0 {
-			return fail("invalid embedded bytecode module")
+			return stats, fail("invalid embedded bytecode module")
 		}
 		if _, duplicate := compiledModules[module.Path]; duplicate {
-			return fail("duplicate embedded bytecode module %q", module.Path)
+			return stats, fail("duplicate embedded bytecode module %q", module.Path)
 		}
 		if len(module.Program.Modules) != 0 {
-			return fail("nested module tables are not valid in embedded bytecode")
+			return stats, fail("nested module tables are not valid in embedded bytecode")
 		}
 		compiledModules[module.Path] = module.Program
 	}
 	if err := validateModuleReferences(program, compiledModules); err != nil {
-		return err
+		return stats, err
 	}
 	if err := validateExecutableBytecode(program); err != nil {
-		return err
+		return stats, err
 	}
 	for path, module := range compiledModules {
 		if err := validateExecutableBytecode(module); err != nil {
-			return fail("invalid embedded module %q: %v", path, err)
+			return stats, fail("invalid embedded module %q: %v", path, err)
 		}
+	}
+	assignBytecodeJITKeys(&program, filename)
+	for path, module := range compiledModules {
+		assignBytecodeJITKeys(&module, filename+"::"+path)
+		compiledModules[path] = module
 	}
 	r := newRuntime(filename, input, output, limits)
 	r.bytecodeModules = compiledModules
-	_, err := executeBytecodeCode(r, program.Instructions, program.Functions, program.Classes)
-	return err
+	r.executionEngine = engine
+	r.jitHotThreshold = hotThreshold
+	_, executionErr := executeBytecodeCode(r, program.Instructions, program.Functions, program.Classes)
+	stats = r.jitStats
+	r.closeJIT()
+	return stats, executionErr
 }
 
 func validateExecutableBytecode(program BytecodeProgram) error {
@@ -1196,6 +1227,18 @@ func validateExecutableBytecode(program BytecodeProgram) error {
 	for index, function := range program.Functions {
 		if function.Name == "" || len(function.Instructions) == 0 {
 			return fail("invalid bytecode function at index %d", index)
+		}
+		if len(function.ParameterTypes) != 0 && len(function.ParameterTypes) != len(function.Parameters) {
+			return fail("invalid parameter type table for bytecode function %q", function.Name)
+		}
+		for _, typeName := range function.ParameterTypes {
+			// Empty entries preserve the dynamic parameters of legacy functions.
+			if strings.TrimSpace(typeName) != "" && !identifier(typeName) {
+				return fail("invalid parameter type for bytecode function %q", function.Name)
+			}
+		}
+		if function.ReturnType != "" && !identifier(function.ReturnType) {
+			return fail("invalid return type for bytecode function %q", function.Name)
 		}
 		if len(function.Defaults) != 0 && len(function.Defaults) != len(function.Parameters) {
 			return fail("invalid default-argument table for bytecode function %q", function.Name)
@@ -2066,10 +2109,44 @@ func callBytecodeFunction(r *runtime, function BytecodeFunction, closure *env, f
 		}
 		local.set(parameter, value)
 	}
+	for index, parameter := range function.Parameters {
+		if index >= len(function.ParameterTypes) || strings.TrimSpace(function.ParameterTypes[index]) == "" {
+			continue
+		}
+		if value, exists := local.values[parameter]; exists {
+			if err := r.checkType(function.ParameterTypes[index], value, local, parameter); err != nil {
+				return nil, err
+			}
+		}
+	}
 	previous := r.global
 	r.global = local
 	defer func() { r.global = previous }()
-	return executeBytecodeCode(r, function.Instructions, functions, classes)
+	result, ranNative, jitErr := r.runJITFunction(function, local)
+	if jitErr != nil {
+		return nil, jitErr
+	}
+	if !ranNative {
+		result, err = executeBytecodeCode(r, function.Instructions, functions, classes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if function.ReturnType != "" {
+		if strings.EqualFold(function.ReturnType, "void") {
+			if result != nil {
+				return nil, fail("%q declares out void but returned a value", function.Name)
+			}
+		} else {
+			if result == nil {
+				return nil, fail("%q must return a value of type %s", function.Name, function.ReturnType)
+			}
+			if err := r.checkType(function.ReturnType, result, local, function.Name+" return value"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return result, nil
 }
 
 func constructBytecodeInstance(r *runtime, class *bytecodeClassValue, args []any, named map[string]any) (any, error) {

@@ -10,12 +10,30 @@ import (
 
 func (r *runtime) execute(nodes []node, e *env) error {
 	for _, n := range nodes {
-		if err := r.execNode(n, e); err != nil {
-			var s signal
-			if errors.As(err, &s) {
+		previous := traceLocation{}
+		if r.traceSink != nil {
+			previous = r.traceSink.pushLocation(n.line, n.column)
+		}
+		err := r.execNode(n, e)
+		if r.traceSink != nil {
+			r.traceSink.restoreLocation(previous)
+		}
+		locatedErr := err
+		if err != nil {
+			var control signal
+			if !errors.As(err, &control) {
+				locatedErr = withSourceLocation(err, r.filename, n.line, n.column)
+			}
+		}
+		if r.traceSink != nil {
+			r.traceStatement(n, e, locatedErr)
+		}
+		if err != nil {
+			var control signal
+			if errors.As(err, &control) {
 				return err
 			}
-			return withSourceLocation(err, r.filename, n.line, n.column)
+			return locatedErr
 		}
 	}
 	return nil
@@ -141,7 +159,7 @@ func (r *runtime) execNode(n node, e *env) error {
 		}
 		return nil
 	case "function":
-		e.set(n.name, &userFunction{name: n.name, params: n.params, body: n.body, closure: e, runtime: r})
+		e.set(n.name, &userFunction{name: n.name, params: n.params, paramTypes: n.paramTypes, returnType: n.returnType, body: n.body, closure: e, runtime: r})
 		return nil
 	case "class":
 		class := &userClass{name: n.name, methods: make(map[string]*userFunction)}
@@ -159,7 +177,7 @@ func (r *runtime) execNode(n node, e *env) error {
 		}
 		hasConstructor := false
 		for _, member := range n.body {
-			function := &userFunction{name: member.name, params: member.params, body: member.body, closure: e, runtime: r}
+			function := &userFunction{name: member.name, params: member.params, paramTypes: member.paramTypes, returnType: member.returnType, body: member.body, closure: e, runtime: r}
 			if member.kind == "constructor" {
 				if strings.ToLower(member.name) != strings.ToLower(n.name) {
 					return fail("constructor name %q does not match class %q", member.name, n.name)

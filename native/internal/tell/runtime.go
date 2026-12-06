@@ -41,11 +41,13 @@ type namedCallable func([]any, map[string]any) (any, error)
 type pythonModule struct{ name string }
 type pythonFunction struct{ module, name string }
 type userFunction struct {
-	name    string
-	params  []string
-	body    []node
-	closure *env
-	runtime *runtime
+	name       string
+	params     []string
+	paramTypes []string
+	returnType string
+	body       []node
+	closure    *env
+	runtime    *runtime
 }
 type userClass struct {
 	name        string
@@ -78,6 +80,8 @@ type runtime struct {
 	global          *env
 	reader          *bufio.Reader
 	output          io.Writer
+	traceSink       *TraceSink
+	builtinNames    map[string]bool
 	echoResults     bool
 	callDepth       int
 	callFrames      []callFrame
@@ -87,6 +91,13 @@ type runtime struct {
 	modules         map[string]map[string]any
 	bytecodeModules map[string]BytecodeProgram
 	loading         map[string]bool
+
+	executionEngine string
+	jitHotThreshold int
+	jitCalls        map[[32]byte]int
+	jitCache        map[[32]byte]*nativeCode
+	jitUnsupported  map[[32]byte]bool
+	jitStats        EngineStats
 }
 
 func typeMatches(typeName string, value any, e *env) (bool, error) {
@@ -98,6 +109,8 @@ func typeMatches(typeName string, value any, e *env) (bool, error) {
 	case "boolean", "bool":
 		_, ok := value.(bool)
 		return ok, nil
+	case "void":
+		return value == nil, nil
 	case "number", "decimal":
 		switch value.(type) {
 		case float64, int, int64:
@@ -265,9 +278,25 @@ func newRuntime(filename string, input io.Reader, output io.Writer, limits Execu
 	if limits.MaxLoopIterations <= 0 {
 		limits.MaxLoopIterations = defaults.MaxLoopIterations
 	}
-	r := &runtime{filename: filename, reader: reader, output: output, limits: limits, modules: make(map[string]map[string]any), loading: make(map[string]bool)}
+	r := &runtime{
+		filename: filename,
+		reader: reader,
+		output: output,
+		limits: limits,
+		modules: make(map[string]map[string]any),
+		loading: make(map[string]bool),
+		executionEngine: "interp",
+		jitHotThreshold: 24,
+		jitCalls: make(map[[32]byte]int),
+		jitCache: make(map[[32]byte]*nativeCode),
+		jitUnsupported: make(map[[32]byte]bool),
+	}
 	r.global = newEnv(nil)
 	r.installBuiltins(r.global)
+	r.builtinNames = make(map[string]bool, len(r.global.values))
+	for name := range r.global.values {
+		r.builtinNames[name] = true
+	}
 	return r
 }
 func Check(source, filename string) error { _, err := parse(source, filename); return err }

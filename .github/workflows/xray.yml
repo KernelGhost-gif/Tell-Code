@@ -1,0 +1,83 @@
+name: Import X-Ray
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native/**"
+      - "examples/import_xray.tell"
+      - "examples/xray_helpers.*"
+      - ".github/workflows/xray.yml"
+  pull_request:
+    paths:
+      - "native/**"
+      - "examples/import_xray.tell"
+      - "examples/xray_helpers.*"
+      - ".github/workflows/xray.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tell-xray-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  xray:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test X-Ray and all native Go packages
+        working-directory: native
+        run: |
+          go test ./...
+          go test -race ./...
+          go vet ./...
+
+      - name: Build the native Tell CLI
+        working-directory: native
+        run: go build -o "$RUNNER_TEMP/tell" ./cmd/tell
+
+      - name: Verify the demo's v1 metadata contract
+        run: |
+          "$RUNNER_TEMP/tell" xray --json examples/import_xray.tell > "$RUNNER_TEMP/xray.json"
+          python - "$RUNNER_TEMP/xray.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          report = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert report.get("v") == 1, report
+          imports = {item["alias"]: item for item in report.get("imports", [])}
+          assert {"maths", "stats", "helpers"} <= set(imports), imports
+          assert imports["maths"]["runtime_status"] == "ready", imports["maths"]
+          assert imports["stats"]["runtime_status"] == "ready", imports["stats"]
+          helpers = imports["helpers"]
+          assert helpers["runtime_status"] == "ready", helpers
+          normalize = next(item for item in helpers["exports"] if item["name"] == "normalize")
+          assert normalize["confidence"] == "declared", normalize
+          assert normalize["return_type"] == "list of number", normalize
+          assert normalize["parameters"][0]["type"] == "list of number", normalize
+          print("Import X-Ray v1 demo contract passed.")
+          PY
+      - name: Verify direct module inspection
+        run: "$RUNNER_TEMP/tell" xray --json --module python:statistics > "$RUNNER_TEMP/statistics.json"
