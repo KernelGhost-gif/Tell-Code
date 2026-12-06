@@ -14,17 +14,28 @@
 #endif
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 
 namespace tell {
 namespace {
 struct Value { llvm::Value* value; std::string type; bool slot = false; bool constant = false; };
+struct ModuleGlobal {
+    Value binding;
+    llvm::GlobalVariable* initialized;
+};
 struct Routine {
     const Stmt* syntax;
     llvm::Function* function;
     bool is_private;
+};
+
+struct ImportedName {
+    std::string module;
+    std::string member;
 };
 
 struct Field {
@@ -54,8 +65,12 @@ class Generator {
     std::map<std::string, Object> objects;
     std::map<std::string, Routine> functions;
     std::map<std::string, const Stmt*> foreign_functions;
+    std::map<std::string, ModuleGlobal> module_globals;
+    std::map<std::string, std::string> imported_modules;
+    std::map<std::string, ImportedName> imported_names;
     Value receiver{nullptr, ""};
     std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loops;
+    size_t body_depth = 0;
     bool is_list(const std::string& type) { return type.rfind("list of ", 0) == 0; }
     bool is_set(const std::string& type) { return type.rfind("set of ", 0) == 0; }
     bool is_tuple(const std::string& type) { return type.rfind("tuple of (", 0) == 0; }
@@ -356,7 +371,175 @@ class Generator {
             if (name == "self") return receiver;
             if (objects.at(receiver.type).fields.count(name)) return field(receiver, name, loc);
         }
+        auto imported = imported_names.find(name);
+        if (imported != imported_names.end()) {
+            if (imported->second.module == "math" && is_math_constant(imported->second.member))
+                return math_constant(imported->second.member, loc);
+            fail(loc, "imported function '" + name + "' can only be called");
+        }
+        auto global = module_globals.find(name);
+        if (global != module_globals.end()) {
+            auto binding = checked_global(global->second, name);
+            binding.value = ir.CreateLoad(llvm_type(binding.type, loc), binding.value);
+            binding.slot = false;
+            return binding;
+        }
         fail(loc, "unknown variable '" + name + "'");
+    }
+
+    Value checked_global(const ModuleGlobal& global, const std::string& name) {
+        auto initialized = ir.CreateLoad(ir.getInt1Ty(), global.initialized);
+        raise_if(ir.CreateNot(initialized), "module variable '" + name.substr(name.rfind('.') + 1) +
+                 "' used before initialization");
+        return global.binding;
+    }
+
+    Value assignment_slot(const std::string& name, Location loc) {
+        auto local = variables.find(name);
+        auto global = module_globals.find(name);
+        if (local == variables.end() && global == module_globals.end())
+            fail(loc, "unknown variable '" + name + "'");
+        auto binding = local != variables.end() ? local->second : global->second.binding;
+        auto label = global == module_globals.end() ? name : name.substr(name.rfind('.') + 1);
+        if (binding.constant) fail(loc, "cannot assign to constant '" + label + "'");
+        if (!binding.slot) fail(loc, "cannot assign to loop variable '" + label + "'");
+        return local != variables.end() ? binding : checked_global(global->second, name);
+    }
+
+    bool is_math_constant(const std::string& name) const {
+        return name == "pi" || name == "e" || name == "tau" || name == "inf" || name == "nan";
+    }
+
+    bool is_math_function(const std::string& name) const {
+        static const std::set<std::string> functions = {
+            "sqrt", "fabs", "floor", "ceil", "trunc", "fmod", "remainder",
+            "exp", "expm1", "log", "log1p", "log2", "log10", "pow",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot",
+            "degrees", "radians", "copysign", "erf", "erfc", "gamma", "lgamma",
+            "isfinite", "isinf", "isnan", "isclose"
+        };
+        return functions.count(name) != 0;
+    }
+
+    void validate_math_member(const std::string& name, Location loc) {
+        if (!is_math_constant(name) && !is_math_function(name))
+            fail(loc, "module 'math' has no member '" + name + "'");
+    }
+
+    Value math_constant(const std::string& name, Location loc) {
+        double value;
+        if (name == "pi") value = 3.14159265358979323846264338327950288;
+        else if (name == "e") value = 2.71828182845904523536028747135266250;
+        else if (name == "tau") value = 6.28318530717958647692528676655900576;
+        else if (name == "inf") value = std::numeric_limits<double>::infinity();
+        else if (name == "nan") value = std::numeric_limits<double>::quiet_NaN();
+        else fail(loc, "module 'math' has no member '" + name + "'");
+        return {llvm::ConstantFP::get(ir.getDoubleTy(), value), "decimal"};
+    }
+
+    llvm::Value* math_argument(const Expr& argument) {
+        auto value = expression(argument);
+        if (value.type == "decimal") return value.value;
+        if (value.type == "number") return ir.CreateSIToFP(value.value, ir.getDoubleTy());
+        fail(argument.location, "math functions require number or decimal arguments, got '" + value.type + "'");
+    }
+
+    llvm::Value* math_call(const std::string& name, const std::vector<llvm::Value*>& args) {
+        auto signature = llvm::FunctionType::get(ir.getDoubleTy(),
+            std::vector<llvm::Type*>(args.size(), ir.getDoubleTy()), false);
+        return ir.CreateCall(module.getOrInsertFunction(name, signature), args);
+    }
+
+    Value call_math(const Expr& expr, const std::string& name) {
+        validate_math_member(name, expr.location);
+        if (is_math_constant(name)) fail(expr.location, "math constant '" + name + "' is not callable");
+        const auto count = expr.children.size() - 1;
+        auto require_arity = [&](size_t minimum, size_t maximum) {
+            if (count < minimum || count > maximum)
+                fail(expr.location, "math." + name + " received the wrong number of arguments");
+        };
+        std::vector<llvm::Value*> args;
+        args.reserve(count);
+        for (size_t i = 1; i < expr.children.size(); ++i)
+            args.push_back(math_argument(*expr.children[i]));
+
+        if (name == "isnan" || name == "isinf" || name == "isfinite") {
+            require_arity(1, 1);
+            auto nan = ir.CreateFCmpUNO(args[0], args[0]);
+            auto infinity = llvm::ConstantFP::getInfinity(ir.getDoubleTy());
+            auto positive_infinity = ir.CreateFCmpOEQ(args[0], infinity);
+            auto negative_infinity = ir.CreateFCmpOEQ(args[0], ir.CreateFNeg(infinity));
+            auto infinite = ir.CreateOr(positive_infinity, negative_infinity);
+            if (name == "isnan") return {nan, "bool"};
+            if (name == "isinf") return {infinite, "bool"};
+            return {ir.CreateNot(ir.CreateOr(nan, infinite)), "bool"};
+        }
+        if (name == "isclose") {
+            require_arity(2, 4);
+            if (count < 3) args.push_back(llvm::ConstantFP::get(ir.getDoubleTy(), 1e-9));
+            if (count < 4) args.push_back(llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            auto negative_relative = ir.CreateFCmpOLT(args[2], llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            auto negative_absolute = ir.CreateFCmpOLT(args[3], llvm::ConstantFP::get(ir.getDoubleTy(), 0.0));
+            raise_if(ir.CreateOr(negative_relative, negative_absolute), "math.isclose tolerances must be non-negative");
+            auto fabs_type = llvm::FunctionType::get(ir.getDoubleTy(), {ir.getDoubleTy()}, false);
+            auto fabs_fn = module.getOrInsertFunction("fabs", fabs_type);
+            auto difference = ir.CreateCall(fabs_fn, {ir.CreateFSub(args[0], args[1])});
+            auto left_abs = ir.CreateCall(fabs_fn, {args[0]});
+            auto right_abs = ir.CreateCall(fabs_fn, {args[1]});
+            auto fmax_type = llvm::FunctionType::get(ir.getDoubleTy(), {ir.getDoubleTy(), ir.getDoubleTy()}, false);
+            auto scale = ir.CreateCall(module.getOrInsertFunction("fmax", fmax_type), {left_abs, right_abs});
+            auto relative_limit = ir.CreateFMul(args[2], scale);
+            auto limit = ir.CreateSelect(ir.CreateFCmpOGT(args[3], relative_limit), args[3], relative_limit);
+            auto equal = ir.CreateFCmpOEQ(args[0], args[1]);
+            return {ir.CreateOr(equal, ir.CreateFCmpOLE(difference, limit)), "bool"};
+        }
+        if (name == "floor" || name == "ceil" || name == "trunc") {
+            require_arity(1, 1);
+            auto rounded = math_call(name, args);
+            auto minimum = llvm::ConstantFP::get(ir.getDoubleTy(), -9223372036854775808.0);
+            auto maximum_exclusive = llvm::ConstantFP::get(ir.getDoubleTy(), 9223372036854775808.0);
+            auto invalid = ir.CreateOr(ir.CreateFCmpUNO(rounded, rounded),
+                ir.CreateOr(ir.CreateFCmpOLT(rounded, minimum), ir.CreateFCmpOGE(rounded, maximum_exclusive)));
+            raise_if(invalid, "math." + name + " result is outside the Tell number range");
+            return {ir.CreateFPToSI(rounded, ir.getInt64Ty()), "number"};
+        }
+        if (name == "degrees" || name == "radians") {
+            require_arity(1, 1);
+            auto factor = name == "degrees" ? 180.0 / 3.14159265358979323846264338327950288
+                                              : 3.14159265358979323846264338327950288 / 180.0;
+            return {ir.CreateFMul(args[0], llvm::ConstantFP::get(ir.getDoubleTy(), factor)), "decimal"};
+        }
+
+        static const std::map<std::string, std::string> unary = {
+            {"sqrt", "sqrt"}, {"fabs", "fabs"}, {"exp", "exp"}, {"expm1", "expm1"},
+            {"log", "log"}, {"log1p", "log1p"}, {"log2", "log2"}, {"log10", "log10"},
+            {"sin", "sin"}, {"cos", "cos"}, {"tan", "tan"}, {"asin", "asin"},
+            {"acos", "acos"}, {"atan", "atan"}, {"sinh", "sinh"}, {"cosh", "cosh"},
+            {"tanh", "tanh"}, {"asinh", "asinh"}, {"acosh", "acosh"}, {"atanh", "atanh"},
+            {"erf", "erf"}, {"erfc", "erfc"}, {"gamma", "tgamma"}, {"lgamma", "lgamma"}
+        };
+        static const std::map<std::string, std::string> binary = {
+            {"fmod", "fmod"}, {"remainder", "remainder"}, {"pow", "pow"},
+            {"atan2", "atan2"}, {"hypot", "hypot"}, {"copysign", "copysign"}
+        };
+        auto unary_function = unary.find(name);
+        if (unary_function != unary.end()) {
+            if (name == "log") require_arity(1, 2);
+            else require_arity(1, 1);
+            if (name == "log" && count == 2) {
+                auto numerator = math_call("log", {args[0]});
+                auto denominator = math_call("log", {args[1]});
+                return {ir.CreateFDiv(numerator, denominator), "decimal"};
+            }
+            return {math_call(unary_function->second, {args[0]}), "decimal"};
+        }
+        auto binary_function = binary.find(name);
+        if (binary_function != binary.end()) {
+            require_arity(2, 2);
+            return {math_call(binary_function->second, args), "decimal"};
+        }
+        fail(expr.location, "unsupported math function '" + name + "'");
     }
 
     Value call(const Expr& expr, const std::string& expected) {
@@ -364,6 +547,13 @@ class Generator {
         const Routine* routine = nullptr;
         std::vector<llvm::Value*> args;
         if (callee.kind == Expr::Kind::Member) {
+            const auto& base = *callee.children[0];
+            auto standard_module = base.kind == Expr::Kind::Name ? imported_modules.find(base.value) : imported_modules.end();
+            if (standard_module != imported_modules.end() && !variables.count(base.value)) {
+                if (standard_module->second != "math")
+                    fail(callee.location, "standard library module '" + standard_module->second + "' is not supported");
+                return call_math(expr, callee.value);
+            }
             auto object = expression(*callee.children[0]);
             auto owner = objects.find(object.type);
             if (owner == objects.end()) fail(callee.location, "method calls require an object");
@@ -394,12 +584,21 @@ class Generator {
             if (callee.value == "number" || callee.value == "decimal") return builtin_number(expr, callee.value);
             if (variables.count(callee.value))
                 fail(callee.location, "variable '" + callee.value + "' is not callable");
+            if (module_globals.count(callee.value))
+                fail(callee.location, "variable '" + callee.value + "' is not callable");
             if (receiver.value) {
                 auto& methods = objects.at(receiver.type).methods;
                 auto method = methods.find(callee.value);
                 if (method != methods.end()) {
                     routine = &method->second;
                     args.push_back(receiver.value);
+                }
+            }
+            if (!routine) {
+                auto imported = imported_names.find(callee.value);
+                if (imported != imported_names.end()) {
+                    if (imported->second.module == "math") return call_math(expr, imported->second.member);
+                    fail(callee.location, "standard library module '" + imported->second.module + "' is not supported");
                 }
             }
             if (!routine) {
@@ -674,20 +873,21 @@ class Generator {
 
     void bind_names(const Stmt& stmt, const std::vector<Value>& values, bool loop = false) {
         std::set<std::string> unique;
+        std::vector<Value> destinations;
         for (size_t i = 0; i < values.size(); ++i) {
             const auto& name = stmt.names[i];
             if (!unique.insert(name).second || name == "self") fail(stmt.location, "invalid or duplicate variable '" + name + "'");
             auto it = variables.find(name);
             if (stmt.kind == Stmt::Kind::Set) {
-                if (it == variables.end()) fail(stmt.location, "unknown variable '" + name + "'");
-                if (!it->second.slot || it->second.constant) fail(stmt.location, "cannot assign to '" + name + "'");
-                require_type(values[i], it->second.type, stmt.location);
+                auto binding = assignment_slot(name, stmt.location);
+                require_type(values[i], binding.type, stmt.location);
+                destinations.push_back(binding);
             } else if (it != variables.end()) fail(stmt.location, "invalid or duplicate variable '" + name + "'");
         }
         for (size_t i = 0; i < values.size(); ++i) {
             const auto& name = stmt.names[i];
             const auto& value = values[i];
-            if (stmt.kind == Stmt::Kind::Set) ir.CreateStore(value.value, variables.at(name).value);
+            if (stmt.kind == Stmt::Kind::Set) ir.CreateStore(value.value, destinations[i].value);
             else if (loop) variables.emplace(name, value);
             else {
                 auto slot = entry_alloca(llvm_type(value.type, stmt.location));
@@ -1006,7 +1206,18 @@ class Generator {
             return {ir.CreateLoad(llvm_type(address.type, e.location), address.value), address.type};
         }
         if (e.kind == K::Name) return lookup(e.value, e.location);
-        if (e.kind == K::Member) return field(expression(*e.children[0]), e.value, e.location);
+        if (e.kind == K::Member) {
+            const auto& base = *e.children[0];
+            auto standard_module = base.kind == K::Name ? imported_modules.find(base.value) : imported_modules.end();
+            if (standard_module != imported_modules.end() && !variables.count(base.value)) {
+                if (standard_module->second != "math")
+                    fail(e.location, "standard library module '" + standard_module->second + "' is not supported");
+                validate_math_member(e.value, e.location);
+                if (is_math_constant(e.value)) return math_constant(e.value, e.location);
+                fail(e.location, "math function '" + e.value + "' can only be called");
+            }
+            return field(expression(*e.children[0]), e.value, e.location);
+        }
         if (e.kind == K::Call) return call(e, expected);
         if (e.kind == K::Slice) return slice(expression(*e.children[0]), e);
         auto check_bitwise_range = [&](llvm::Value* value) {
@@ -1169,21 +1380,76 @@ class Generator {
     }
 
     void declare(const Program& program) {
+        static const std::set<std::string> reserved_import_names = {
+            "self", "text", "number", "decimal", "bool", "void", "hashmap",
+            "len", "set", "union", "intersection", "difference", "first", "last",
+            "reversed", "enumerate", "map", "filter", "reduce", "input",
+            "read_file", "write_file", "append_file", "keys"
+        };
+        for (const auto& stmt : program.statements) {
+            if (stmt.kind != Stmt::Kind::Import) continue;
+            if (stmt.import_local_file)
+                fail(stmt.location, "local Tell imports must be resolved before code generation");
+            if (stmt.import_module != "math")
+                fail(stmt.location, "standard library module '" + stmt.import_module + "' is not available in TellC");
+            if (stmt.imported_names.empty()) {
+                if (stmt.import_alias.empty() || reserved_import_names.count(stmt.import_alias) ||
+                    imported_names.count(stmt.import_alias))
+                    fail(stmt.location, "invalid or duplicate import alias '" + stmt.import_alias + "'");
+                auto existing = imported_modules.find(stmt.import_alias);
+                if (existing != imported_modules.end()) {
+                    if (existing->second != stmt.import_module)
+                        fail(stmt.location, "duplicate import alias '" + stmt.import_alias + "'");
+                    continue;
+                }
+                imported_modules.emplace(stmt.import_alias, stmt.import_module);
+            } else {
+                for (const auto& imported : stmt.imported_names) {
+                    validate_math_member(imported.name, imported.location);
+                    if (reserved_import_names.count(imported.alias) || imported_modules.count(imported.alias))
+                        fail(imported.location, "invalid or duplicate import name '" + imported.alias + "'");
+                    auto existing = imported_names.find(imported.alias);
+                    if (existing != imported_names.end()) {
+                        if (existing->second.module != stmt.import_module || existing->second.member != imported.name)
+                            fail(imported.location, "duplicate import name '" + imported.alias + "'");
+                        continue;
+                    }
+                    imported_names.emplace(imported.alias, ImportedName{stmt.import_module, imported.name});
+                }
+            }
+        }
         for (const auto& stmt : program.statements) {
             if (stmt.kind != Stmt::Kind::Object) continue;
             if (objects.count(stmt.name) || stmt.name == "text" || stmt.name == "number" ||
-                stmt.name == "decimal" || stmt.name == "bool" || stmt.name == "void" || stmt.name == "hashmap")
+                stmt.name == "decimal" || stmt.name == "bool" || stmt.name == "void" || stmt.name == "hashmap" ||
+                imported_modules.count(stmt.name) || imported_names.count(stmt.name))
                 fail(stmt.location, "invalid or duplicate object type '" + stmt.name + "'");
             objects.emplace(stmt.name, Object{llvm::StructType::create(context, stmt.name)});
         }
         for (const auto& stmt : program.statements) {
+            if (!stmt.module_global) continue;
+            if (stmt.kind != Stmt::Kind::Let)
+                fail(stmt.location, "only typed let declarations can be exported as module globals");
+            if (objects.count(stmt.name) || module_globals.count(stmt.name))
+                fail(stmt.location, "duplicate module binding '" + stmt.name + "'");
+            auto type = llvm_type(stmt.type, stmt.location);
+            auto initial = llvm::Constant::getNullValue(type);
+            auto global = new llvm::GlobalVariable(module, type, false, llvm::GlobalValue::InternalLinkage,
+                                                   initial, "tell.module." + stmt.name);
+            auto initialized = new llvm::GlobalVariable(module, ir.getInt1Ty(), false, llvm::GlobalValue::InternalLinkage,
+                                                        ir.getFalse(), "tell.initialized." + stmt.name);
+            module_globals.emplace(stmt.name, ModuleGlobal{{global, stmt.type, true, stmt.constant}, initialized});
+        }
+        for (const auto& stmt : program.statements) {
             if (stmt.kind == Stmt::Kind::Function) {
-                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name))
+                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name) ||
+                    imported_modules.count(stmt.name) || imported_names.count(stmt.name) || module_globals.count(stmt.name))
                     fail(stmt.location, "duplicate callable '" + stmt.name + "'");
                 functions.emplace(stmt.name, declare_routine(stmt, "", false));
             }
             if (stmt.kind == Stmt::Kind::ForeignFunction) {
-                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name))
+                if (objects.count(stmt.name) || functions.count(stmt.name) || foreign_functions.count(stmt.name) ||
+                    imported_modules.count(stmt.name) || imported_names.count(stmt.name) || module_globals.count(stmt.name))
                     fail(stmt.location, "duplicate callable '" + stmt.name + "'");
                 if (stmt.foreign_symbol == "main" || stmt.foreign_symbol == "malloc" ||
                     stmt.foreign_symbol == "strcmp" || stmt.foreign_symbol == "abort" ||
@@ -1315,16 +1581,34 @@ class Generator {
     }
 
     void emit_body(const std::vector<Stmt>& statements) {
+        ++body_depth;
         for (const auto& stmt : statements) emit_statement(stmt);
+        --body_depth;
     }
 
     void emit_statement(const Stmt& stmt) {
         if (!ir.GetInsertBlock()) fail(stmt.location, "unreachable statement");
         switch (stmt.kind) {
+        case Stmt::Kind::Import:
+            if (body_depth || current_routine || receiver.value)
+                fail(stmt.location, "Tell imports must be at top level");
+            break;
         case Stmt::Kind::Let: {
             if (stmt.instance_member) fail(stmt.location, "'self' fields belong in an object section");
+            if (stmt.module_global) {
+                auto global = module_globals.find(stmt.name);
+                if (global == module_globals.end()) fail(stmt.location, "unknown module global '" + stmt.name + "'");
+                auto value = expression(*stmt.expression, stmt.type);
+                require_type(value, stmt.type, stmt.expression->location);
+                ir.CreateStore(value.value, global->second.binding.value);
+                ir.CreateStore(ir.getTrue(), global->second.initialized);
+                break;
+            }
             if (stmt.name == "self" || variables.count(stmt.name))
                 fail(stmt.location, "invalid or duplicate variable '" + stmt.name + "'");
+            if (!current_routine && !receiver.value &&
+                (imported_modules.count(stmt.name) || imported_names.count(stmt.name)))
+                fail(stmt.location, "variable '" + stmt.name + "' conflicts with an imported name");
             llvm_type(stmt.type, stmt.location);
             auto value = expression(*stmt.expression, stmt.type);
             require_type(value, stmt.type, stmt.expression->location);
@@ -1377,6 +1661,8 @@ class Generator {
             }
             if (stmt.target) {
                 const auto& target = *stmt.target;
+                if (target.kind != Expr::Kind::Index)
+                    fail(target.location, "set requires a variable or indexed collection element");
                 auto collection = expression(*target.children[0]);
                 if (!is_list(collection.type) && !is_hashmap(collection.type))
                     fail(target.location, "indexing requires a list, vector, or hashmap");
@@ -1397,13 +1683,10 @@ class Generator {
                 ir.CreateStore(value.value, address.value);
                 break;
             }
-            auto it = variables.find(stmt.name);
-            if (it == variables.end()) fail(stmt.location, "unknown variable '" + stmt.name + "'");
-            if (it->second.constant) fail(stmt.location, "cannot assign to constant '" + stmt.name + "'");
-            if (!it->second.slot) fail(stmt.location, "cannot assign to loop variable '" + stmt.name + "'");
-            auto value = expression(*stmt.expression, it->second.type);
-            require_type(value, it->second.type, stmt.expression->location);
-            ir.CreateStore(value.value, it->second.value);
+            auto binding = assignment_slot(stmt.name, stmt.location);
+            auto value = expression(*stmt.expression, binding.type);
+            require_type(value, binding.type, stmt.expression->location);
+            ir.CreateStore(value.value, binding.value);
             break;
         }
         case Stmt::Kind::Add:

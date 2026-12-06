@@ -11,7 +11,7 @@ say service_name
 
 Newlines terminate statements; semicolons separate statements on the same line. Keywords and built-in type names are case insensitive. Object type names are case sensitive.
 
-The parser recognizes typed declarations, assignment statements, output, returns, functions, if/otherwise, while, repeat, for each, literals, lists, calls, member and index access, and common symbolic and word operators. The executable backend intentionally implements a smaller subset. Syntax outside the parser subset is reported as a parse error; syntax represented by the parser but not yet implemented by the backend is rejected during compilation with a source-located diagnostic. Natural-language comparison phrases, classes, imports, and named call arguments are not currently supported. Strings support basic escapes; source columns count bytes.
+The parser recognizes typed declarations, assignment statements, output, returns, functions, if/otherwise, while, repeat, for each, literals, lists, calls, member and index access, Python-style imports from the built-in `math` module and local `.tell` files, and common symbolic and word operators. The executable backend intentionally implements a smaller subset. Syntax outside the parser subset is reported as a parse error; syntax represented by the parser but not yet implemented by the backend is rejected during compilation with a source-located diagnostic. Natural-language comparison phrases, classes, and named call arguments are not currently supported. Strings support basic escapes; source columns count bytes.
 
 **Compiled functions and methods are strongly typed.** Parameters must use `type: name` and every function must declare its result with `out type` (use `out void` for no result). For example:
 
@@ -160,9 +160,69 @@ precision. Returned `int32` and `float32` values are widened to Tell types.
 Tell checks argument counts and Tell types, but the declaration must match the
 actual library's ABI exactly.
 
+## Python-style standard-library imports
+
+TellC supports Python-style imports for its native `math` module:
+
+```tell
+import math as maths
+from math import sqrt, pi as circle_constant
+
+say maths.sqrt(81)
+say sqrt(16)
+say circle_constant
+```
+
+The module exports `pi`, `e`, `tau`, `inf`, and `nan`; functions include
+`sqrt`, `fabs`, `floor`, `ceil`, `trunc`, `fmod`, `remainder`, `exp`, `expm1`,
+`log`, `log1p`, `log2`, `log10`, `pow`, the trigonometric and hyperbolic
+functions, `hypot`, `degrees`, `radians`, `copysign`, `erf`, `erfc`, `gamma`,
+`lgamma`, `isfinite`, `isinf`, `isnan`, and `isclose`. `floor`, `ceil`, and
+`trunc` return Tell `number`; predicates return `bool`; the other functions
+return `decimal`. Math functions accept `number` and `decimal` arguments.
+Imports must appear at the top level. Other Python standard-library modules
+and Python's full math API are not implemented by TellC yet.
+
+## Local Tell modules
+
+Imports can also load local Tell source files. A bare module name resolves to
+the matching `.tell` file beside the importing file. Dotted names map to
+subdirectories. For example, `import tools.helpers` loads `tools/helpers.tell`
+and binds it as `helpers`. Use a quoted path to select a local `math.tell`,
+since `import math` selects the built-in library.
+
+Save this function in `helpers.tell`.
+
+```tell
+to double(number: value) out number:
+    return value * 2
+end function
+```
+
+Import it from another file in the same directory.
+
+```tell
+import helpers
+from helpers import double as twice
+
+say helpers.double(21)
+say twice(20)
+```
+
+The same file can be selected by a relative path with `import "helpers.tell"`
+or Tell's `Use the module "helpers.tell" as helpers.` form. Modules can export
+typed functions, object types, and typed top-level `let` bindings. Use
+`helpers.TypeName` to refer to an exported object type. Names that begin with
+`_` remain private. Module top-level statements run once at the
+import location; nested imports are resolved relative to their own source file,
+and circular imports are rejected. TellC includes imported code in the output
+executable, so the source files are not needed when that executable runs.
+Imports must appear at the top level. Imported files use TellC syntax, including
+typed function signatures and explicit types for module variables.
+
 ## Executable backend
 
-The backend currently supports typed declarations, output with `{name}` interpolation, typed functions and methods, calls, returns, object construction, field access, equality, signed integer arithmetic, `if` blocks, variable reassignment, typed lists, vectors, tuples, sets, and hashmaps, indexed reads and writes, and `while`, `repeat`, and `for each` loops. `number` is a signed 64-bit integer and `decimal` is a 64-bit floating-point value. Text equality compares contents; object equality compares identity. Decimal binary arithmetic still requires code generation support.
+The backend currently supports typed declarations, output with `{name}` interpolation, typed functions and methods, calls, returns, object construction, field access, equality, signed integer arithmetic, `if` blocks, variable reassignment, Python-style imports from `math` and local Tell files, typed lists, vectors, tuples, sets, and hashmaps, indexed reads and writes, and `while`, `repeat`, and `for each` loops. `number` is a signed 64-bit integer and `decimal` is a 64-bit floating-point value. Text equality compares contents; object equality compares identity. Decimal binary arithmetic still requires code generation support.
 
 ## Objects and typed function signatures
 
@@ -366,3 +426,37 @@ In particular, Python's arbitrary-size bitwise integers and Swift's custom
 operators, overflow operators, optional chaining, and range operators are not
 implemented by both runtimes. Other operators supported by one runtime may also
 remain unavailable in the other.
+
+### Metal parser (Apple Silicon)
+
+On Apple Silicon macOS, CMake also builds the separate `tell_metal_parser`
+C++ library and `tell-parse-metal` executable. Link against `tell_metal_parser`
+(preferably using its CMake target), include `tell/metal_parser.hpp`, and call
+`tell::parse_metal(source)` to obtain the same `tell::Program` as `tell::parse`.
+Alternatively, run `tell-parse-metal path/to/file.tell` to check a source file.
+The command reports source errors with line and byte-column numbers. It reads
+regular files directly into unified memory.
+
+For an asynchronous parse, call `tell::parse_metal_async(source)`. It returns
+a `std::future<tell::Program>` after submission. You can submit other files
+or do CPU work before calling `get()` for the AST and any parse diagnostics.
+To produce source directly in unified memory, use
+`tell::parse_metal_async(byte_count, writer)`. The writer receives a writable
+pointer and byte count during submission. Fill the buffer before returning
+from the writer. The string overload copies the source into that same buffer.
+
+The first Metal kernel tokenizes lines and decodes string escapes. A second
+kernel builds expression trees in parallel, including arithmetic, comparisons,
+grouping, and indexing. It handles a bounded expression suffix on each line.
+The CPU attaches those trees to statements and parses other expressions,
+including calls and slices, with the full TellC grammar.
+
+The kernels share unified memory with the CPU. For larger files, the parser
+submits line-aligned chunks. The CPU reads each completed chunk directly and
+builds its expression nodes while Metal works on later chunks. TellC joins
+the token stream in source order before parsing statements, including blocks
+that span chunks. Small files use one submission.
+
+The first nonempty call initializes both pipelines during submission. Later
+calls reuse the pipelines and can reuse the shared buffers. A working Metal
+device is required for the Metal entry point.

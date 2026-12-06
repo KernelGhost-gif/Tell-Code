@@ -1,4 +1,5 @@
 #include "codegen.hpp"
+#include "tell/modules.hpp"
 
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/ConvertUTF.h>
@@ -21,7 +22,7 @@ constexpr StringRef keywords[] = {
     "let", "let number", "let decimal", "let text", "let bool", "hashmap of", "object",
     "own", "others", "end object", "to", "out", "end function", "self", "if",
     "otherwise", "end if", "while", "end while", "return", "give back",
-    "say", "true", "false", "extern cpp function", "extern c function",
+    "say", "true", "false", "extern cpp function", "extern c function", "import", "from", "use the module",
 };
 
 struct DiagnosticRange {
@@ -65,11 +66,44 @@ json::Object diagnostic(StringRef message, DiagnosticRange range = {}) {
             {"message", json::isUTF8(message) ? message.str() : json::fixUTF8(message)}};
 }
 
-json::Array diagnostics(StringRef source) {
+std::string file_path_from_uri(StringRef uri) {
+    if (!uri.starts_with("file:///")) return {};
+    auto encoded = uri.drop_front(7);
+    std::string path;
+    auto hex = [](char value) -> int {
+        if (value >= '0' && value <= '9') return value - '0';
+        if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+        if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < encoded.size(); ++i) {
+        if (encoded[i] == '%' && i + 2 < encoded.size()) {
+            auto high = hex(encoded[i + 1]);
+            auto low = hex(encoded[i + 2]);
+            if (high >= 0 && low >= 0) {
+                auto character = static_cast<char>((high << 4) | low);
+                if (character == '\0') return {};
+                path += character;
+                i += 2;
+                continue;
+            }
+        }
+        path += encoded[i];
+    }
+    return path;
+}
+
+json::Array diagnostics(StringRef source, StringRef uri) {
     try {
-        tell::check_program(tell::parse(source.str()));
+        auto program = tell::resolve_imports(tell::parse(source.str()), file_path_from_uri(uri));
+        tell::check_program(program);
         return {};
     } catch (const tell::Error& error) {
+        if (error.location.file) {
+            auto message = *error.location.file + ":" + std::to_string(error.location.line) + ":" +
+                std::to_string(error.location.column) + ": " + error.what();
+            return json::Array{diagnostic(message)};
+        }
         return json::Array{diagnostic(error.what(), diagnostic_range(source, error.location))};
     } catch (const std::exception& error) {
         return json::Array{diagnostic(std::string("tellc: ") + error.what())};
@@ -120,7 +154,7 @@ class Server {
 
         auto& buffer = documents[uri->str()];
         buffer = source->str();
-        publish(*uri, diagnostics(buffer), document->getInteger("version"));
+        publish(*uri, diagnostics(buffer, *uri), document->getInteger("version"));
     }
 
     bool handle(const json::Object& message) {
