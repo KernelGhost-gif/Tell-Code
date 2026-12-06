@@ -43,7 +43,7 @@ record_demo() {
   "workbench.startupEditor": "none",
   "editor.fontSize": 38,
   "editor.fontWeight": "500",
-  "editor.lineHeight": 1.35,
+  "editor.lineHeight": 52,
   "editor.fontFamily": "Cascadia Code, Consolas, monospace",
   "editor.minimap.enabled": false,
   "editor.wordWrap": "on",
@@ -60,7 +60,7 @@ SETTINGS
 
   echo "==> Recording full-screen VS Code workflow: $name"
   code --no-sandbox --disable-gpu --disable-dev-shm-usage \
-    --disable-extensions --disable-workspace-trust --disable-updates \
+    --disable-workspace-trust --disable-updates \
     --skip-welcome --new-window --user-data-dir="$profile" \
     "$ROOT" "$ROOT/$source" >"$log" 2>&1 &
   local code_pid=$!
