@@ -81,6 +81,16 @@ for mp4 in "$OUT"/*.mp4; do
   ffmpeg -hide_banner -loglevel error -y -i "$mp4" \
     -filter_complex "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=112:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
     -loop 0 "$OUT/$name.gif"
+  rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
+  if [[ "$rate" != "25/1" ]]; then
+    echo "Normalizing $name.mp4 from $rate to constant 25 fps"
+    normalized="$TMP/$name-normalized.mp4"
+    ffmpeg -hide_banner -loglevel error -y -i "$mp4" \
+      -vf "fps=25,scale=2560:1440:flags=lanczos,format=yuv420p" \
+      -c:v libx264 -preset medium -crf 21 -r 25 -fps_mode cfr \
+      -movflags +faststart "$normalized"
+    mv "$normalized" "$mp4"
+  fi
   dimensions="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$mp4")"
   rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
   [[ "$dimensions" == "2560x1440" ]] || { echo "$name has dimensions $dimensions" >&2; exit 1; }
