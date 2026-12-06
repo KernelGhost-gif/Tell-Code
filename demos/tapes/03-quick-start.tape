@@ -2,7 +2,7 @@ Output assets/demos/03-quick-start.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
-Set FontSize 30
+Set FontSize 42
 Set FontFamily "Monospace"
 Set Framerate 60
 Set Theme "Catppuccin Mocha"

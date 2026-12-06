@@ -62,16 +62,41 @@ const sections = [
   ]}
 ];
 
+
+const ACCESSIBLE_CSS = `
+  html { zoom: 1.25 !important; }
+  body { font-size: 18px !important; }
+  .markdown-body {
+    max-width: 1320px !important;
+    font-size: 20px !important;
+    line-height: 1.65 !important;
+  }
+  .markdown-body h1 { font-size: 2.1em !important; line-height: 1.15 !important; }
+  .markdown-body h2 { font-size: 1.7em !important; line-height: 1.2 !important; }
+  .markdown-body h3 { font-size: 1.35em !important; }
+  .markdown-body p, .markdown-body li { line-height: 1.6 !important; }
+  .markdown-body pre, .markdown-body code,
+  .blob-code-inner, .react-code-text, .react-code-line-contents,
+  .blob-code, .react-directory-row {
+    font-size: 18px !important;
+    line-height: 1.65 !important;
+  }
+  .react-directory-filename-cell, .file-info, .commit-message {
+    font-size: 18px !important;
+  }
+`;
+
 async function showScene(page, scene) {
   const response = await page.goto(scene.url,{waitUntil:"domcontentloaded",timeout:60000});
   if (response && response.status() >= 400) throw new Error("HTTP "+response.status()+" at "+scene.url);
   await page.locator("body").waitFor({state:"visible",timeout:30000});
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(1800);
+  await page.addStyleTag({content: ACCESSIBLE_CSS});
   await page.evaluate((f)=>{
     const max=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
     window.scrollTo({top:Math.round(max*f),behavior:"instant"});
   },scene.scroll||0);
-  await page.waitForTimeout(1800);
+  await page.waitForTimeout(2200);
 }
 
 async function main() {

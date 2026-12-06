@@ -41,11 +41,15 @@ record_demo() {
 {
   "workbench.colorTheme": "Default Dark Modern",
   "workbench.startupEditor": "none",
-  "editor.fontSize": 27,
+  "editor.fontSize": 38,
+  "editor.fontWeight": "500",
+  "editor.lineHeight": 1.35,
   "editor.fontFamily": "Cascadia Code, Consolas, monospace",
   "editor.minimap.enabled": false,
   "editor.wordWrap": "on",
-  "terminal.integrated.fontSize": 22,
+  "terminal.integrated.fontSize": 30,
+  "terminal.integrated.fontWeight": "500",
+  "terminal.integrated.lineHeight": 1.3,
   "terminal.integrated.cursorStyle": "line",
   "terminal.integrated.cursorBlinking": false,
   "window.zoomLevel": 1,
@@ -67,7 +71,7 @@ SETTINGS
     for candidate in $(xdotool search --onlyvisible --class code 2>/dev/null || true); do
       geometry="$(xdotool getwindowgeometry --shell "$candidate" 2>/dev/null || true)"
       width="$(printf '%s\n' "$geometry" | awk -F= '$1 == "WIDTH" {print $2}')"
-      height="$(printf '%s\\n' "$geometry" | awk -F= '$1 == "HEIGHT" {print $2}')"
+      height="$(printf '%s\n' "$geometry" | awk -F= '$1 == "HEIGHT" {print $2}')"
       if [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]]; then
         area=$((width * height))
         if (( area > largest_area )); then

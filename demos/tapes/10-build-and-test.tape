@@ -2,7 +2,7 @@ Output assets/demos/10-build-and-test.mp4
 Set Shell bash
 Set Width 2560
 Set Height 1440
-Set FontSize 30
+Set FontSize 42
 Set FontFamily "Monospace"
 Set Framerate 60
 Set Theme "Catppuccin Mocha"
@@ -20,10 +20,10 @@ Type "clear"
 Enter
 Show
 
-Type "cd native && go test ./cmd/tell ./internal/ast ./internal/bytecode ./internal/compiler ./internal/diagnostic ./internal/lexer ./internal/optimizer ./internal/parser ./internal/pipeline ./internal/semantic ./internal/types"
+Type "cd native && go test ./..."
 Enter
 Sleep 2s
-Type "go vet ./cmd/tell ./internal/ast ./internal/bytecode ./internal/compiler ./internal/diagnostic ./internal/lexer ./internal/optimizer ./internal/parser ./internal/pipeline ./internal/semantic ./internal/types"
+Type "go vet ./..."
 Enter
 Sleep 2s
 Type "cd .. && ./releases/tell-linux-amd64 test examples"
