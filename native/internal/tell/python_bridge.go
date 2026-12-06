@@ -34,7 +34,7 @@ try:
     if not callable(function):
         raise TypeError(request["function"] + " is not callable")
     with contextlib.redirect_stdout(sys.stderr):
-        result = function(*request.get("args", []), **request.get("kwargs", {}))
+        result = function(*(request.get("args") or []), **(request.get("kwargs") or {}))
     response = json.dumps({"result": result}, ensure_ascii=False, allow_nan=False)
 except Exception as error:
     response = json.dumps({"error": type(error).__name__ + ": " + str(error)}, ensure_ascii=False)
