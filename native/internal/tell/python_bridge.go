@@ -33,8 +33,14 @@ try:
     function = getattr(module, request["function"])
     if not callable(function):
         raise TypeError(request["function"] + " is not callable")
+    call_args = request.get("args") or []
+    call_kwargs = request.get("kwargs") or {}
+    if not isinstance(call_args, list):
+        raise TypeError("Python bridge positional arguments must be a list")
+    if not isinstance(call_kwargs, dict):
+        raise TypeError("Python bridge keyword arguments must be a mapping")
     with contextlib.redirect_stdout(sys.stderr):
-        result = function(*(request.get("args") or []), **(request.get("kwargs") or {}))
+        result = function(*call_args, **call_kwargs)
     response = json.dumps({"result": result}, ensure_ascii=False, allow_nan=False)
 except Exception as error:
     response = json.dumps({"error": type(error).__name__ + ": " + str(error)}, ensure_ascii=False)

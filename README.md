@@ -198,14 +198,12 @@ Explore [more examples](examples/) or read the [language specification](docs/LAN
 | Core language | Variables, expressions, branches, loops, functions, recursion, closures, named/default arguments and collections |
 | Data structures | Lists, tuples, sets, dictionaries, slicing, indexed updates and multiple assignment |
 | Objects | Constructors, fields, instance methods, single inheritance and overrides |
-| Modules | Relative local `.tell` imports, public exports, import caching and circular-import detection |
-| Errors and tests | `Try` / `Raise`, source diagnostics, configurable execution limits, `Check that` and a Tell source-test runner |
-| Standard library | Math, random, statistics, JSON, date/time and CSV APIs, plus reusable `.tell` modules; some runtime-specific differences remain |
-| CLI | Run, stdin, check, format, test, REPL, project scaffolding, package commands and bytecode build |
-| Interoperability | Optional Python and Node.js module bridges using JSON-compatible values |
-| Packages | Curated developer-tool catalogue, native registry installs across 20+ ecosystems, and optional Luna recipes |
-| Type checks | Runtime annotations plus opt-in conservative checks for statically knowable typed declarations and values |
-| Distribution | Six prebuilt Go runtime binaries, SHA-256 checksums, an SPDX SBOM and third-party notices |
+| Modules | Relative local `.tell` imports with public exports and import caching |
+| Errors and tests | `Try` / `Raise`, source diagnostics, `Check that` and a Tell source-test runner |
+| Standard library | Math, random, statistics, JSON, date/time and CSV APIs, with runtime-specific differences |
+| CLI | Run, check, format, test, REPL, project scaffolding and bytecode build |
+| Packages | Embedded cross-language catalogue with search, info, add and optional Luna install, remove, list, update and manifest sync |
+| Type checks | Optional conservative checks for statically knowable declarations and values |
 
 See [Collections](docs/COLLECTIONS.md), [Objects and Classes](docs/OBJECTS_AND_CLASSES.md), and the [Standard Library](docs/STANDARD_LIBRARY.md) for details.
 
