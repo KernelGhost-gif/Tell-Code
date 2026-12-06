@@ -47,8 +47,8 @@ const sections = [
     {url:blob("docs/CLI_REFERENCE.md"),scroll:0.12}
   ]},
   { id:"11-project-status", scenes:[
-    {url:repo+"/actions/workflows/native.yml?query=branch%3Amain",scroll:0},
-    {url:repo+"/actions/workflows/studio.yml?query=branch%3Amain",scroll:0},
+    {url:blob("docs/PROGRESS.md"),scroll:0.08},
+    {url:repo+"/releases",scroll:0},
     {url:repo+"/commits/main",scroll:0}
   ]},
   { id:"12-contributing", scenes:[

@@ -69,5 +69,7 @@ jobs:
             echo "Demo media is already up to date."
           else
             git commit -m "docs: record real editor and browser section demos"
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

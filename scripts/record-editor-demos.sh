@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/assets/demos"
 TMP="$(mktemp -d)"
 DISPLAY_NUM=":99"
 XVFB_PID=""
 OPENBOX_PID=""
 mkdir -p "$OUT"
+
 cleanup() {
-  [[ -n "$OPENBOX_PID" ]] && kill "$OPENBOX_PID" 2>/dev/null || true
-  [[ -n "$XVFB_PID" ]] && kill "$XVFB_PID" 2>/dev/null || true
+  if [[ -n "$OPENBOX_PID" ]]; then kill "$OPENBOX_PID" 2>/dev/null || true; fi
+  if [[ -n "$XVFB_PID" ]]; then kill "$XVFB_PID" 2>/dev/null || true; fi
   rm -rf "$TMP"
 }
 trap cleanup EXIT
-export DISPLAY="$DISPLAY_NUM" NO_AT_BRIDGE=1
+
+export DISPLAY="$DISPLAY_NUM"
+export NO_AT_BRIDGE=1
+
 Xvfb "$DISPLAY" -screen 0 2560x1440x24 -ac +extension RANDR >"$TMP/xvfb.log" 2>&1 &
 XVFB_PID=$!
 sleep 2
@@ -22,59 +27,114 @@ OPENBOX_PID=$!
 sleep 2
 
 record_demo() {
-  local name="$1" source="$2" command1="$3" second_file="$4" command2="$5"
-  local profile="$TMP/profile-$name" log="$TMP/code-$name.log" output="$OUT/$name.mp4"
-  echo "==> Recording VS Code editor session: $name"
-  code --no-sandbox --disable-gpu --disable-dev-shm-usage --disable-extensions \
-    --disable-workspace-trust --disable-updates --skip-welcome --new-window \
-    --user-data-dir="$profile" "$ROOT/$source" >"$log" 2>&1 &
+  local name="$1"
+  local source="$2"
+  local command1="$3"
+  local second_file="$4"
+  local command2="$5"
+  local profile="$TMP/profile-$name"
+  local log="$TMP/code-$name.log"
+  local output="$OUT/$name.mp4"
+
+  mkdir -p "$profile/User"
+  cat >"$profile/User/settings.json" <<'SETTINGS'
+{
+  "workbench.colorTheme": "Default Dark Modern",
+  "workbench.startupEditor": "none",
+  "editor.fontSize": 27,
+  "editor.fontFamily": "Cascadia Code, Consolas, monospace",
+  "editor.minimap.enabled": false,
+  "editor.wordWrap": "on",
+  "terminal.integrated.fontSize": 22,
+  "terminal.integrated.cursorStyle": "line",
+  "terminal.integrated.cursorBlinking": false,
+  "window.zoomLevel": 1,
+  "workbench.tips.enabled": false,
+  "update.mode": "none"
+}
+SETTINGS
+
+  echo "==> Recording full-screen VS Code workflow: $name"
+  code --no-sandbox --disable-gpu --disable-dev-shm-usage \
+    --disable-extensions --disable-workspace-trust --disable-updates \
+    --skip-welcome --new-window --user-data-dir="$profile" \
+    "$ROOT" "$ROOT/$source" >"$log" 2>&1 &
   local code_pid=$!
+
   local window=""
   for _ in $(seq 1 45); do
     window="$(xdotool search --onlyvisible --class code 2>/dev/null | tail -n 1 || true)"
-    [[ -n "$window" ]] && break
+    if [[ -n "$window" ]]; then
+      xdotool windowactivate --sync "$window" || true
+      break
+    fi
     sleep 1
   done
-  if [[ -z "$window" ]]; then cat "$log" >&2; return 1; fi
+  if [[ -z "$window" ]]; then
+    cat "$log" >&2
+    echo "VS Code did not create a visible window for $name" >&2
+    return 1
+  fi
+
   wmctrl -ir "$window" -b add,maximized_vert,maximized_horz || true
-  xdotool windowactivate --sync "$window" || true
-  sleep 3
-  ffmpeg -hide_banner -loglevel error -y -f x11grab -framerate 25 \
-    -video_size 2560x1440 -i "$DISPLAY.0" -c:v libx264 -preset veryfast \
-    -crf 21 -pix_fmt yuv420p -movflags +faststart "$output" \
-    >"$TMP/ffmpeg-$name.log" 2>&1 &
+  xdotool windowmove --sync "$window" 0 0 || true
+  xdotool windowsize --sync "$window" 2560 1440 || true
+  sleep 2
+  # Remove the secondary Chat/Copilot panel so the source and terminal get
+  # the full canvas. Ctrl+Alt+B toggles VS Code's auxiliary sidebar.
+  xdotool key --clearmodifiers ctrl+alt+b || true
+  sleep 2
+
+  ffmpeg -hide_banner -loglevel error -y \
+    -f x11grab -framerate 25 -video_size 2560x1440 -i "$DISPLAY.0" \
+    -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p \
+    -movflags +faststart "$output" >"$TMP/ffmpeg-$name.log" 2>&1 &
   local recorder=$!
+
   sleep 3
   xdotool key --clearmodifiers ctrl+grave
   sleep 2
   xdotool type --clearmodifiers --delay 18 "$command1"
   xdotool key Return
-  sleep 5
+  sleep 6
+
   xdotool key --clearmodifiers ctrl+grave
   sleep 1
   xdotool key --clearmodifiers ctrl+p
   sleep 1
-  xdotool type --clearmodifiers --delay 35 "$second_file"
+  xdotool type --clearmodifiers --delay 30 "$second_file"
   xdotool key Return
   sleep 4
+
   xdotool key --clearmodifiers ctrl+grave
   sleep 2
   xdotool type --clearmodifiers --delay 18 "$command2"
   xdotool key Return
-  sleep 5
+  sleep 6
+
   kill -INT "$recorder" 2>/dev/null || true
   wait "$recorder" 2>/dev/null || true
   kill "$code_pid" 2>/dev/null || true
   pkill -f "$profile" 2>/dev/null || true
   sleep 2
+
   test -s "$output"
+  echo "Recorded $output"
 }
 
 cd "$ROOT"
-record_demo "01-code-should-explain-itself" "examples/hello.tell" \
-  "./releases/tell-linux-amd64 examples/hello.tell" "features.tell" \
-  "./releases/tell-linux-amd64 examples/features.tell"
-record_demo "04-the-language" "examples/language-core.tell" \
-  "./releases/tell-linux-amd64 examples/language-core.tell" "factorial.tell" \
-  "./releases/tell-linux-amd64 examples/factorial.tell"
-echo "VS Code recordings complete."
+record_demo \
+  "01-code-should-explain-itself" \
+  "examples/hello.tell" \
+  "cd \"$ROOT\" && ./releases/tell-linux-amd64 \"$ROOT/examples/hello.tell\"" \
+  "examples/features.tell" \
+  "cd \"$ROOT\" && ./releases/tell-linux-amd64 \"$ROOT/examples/features.tell\""
+
+record_demo \
+  "04-the-language" \
+  "examples/language-core.tell" \
+  "cd \"$ROOT\" && ./releases/tell-linux-amd64 \"$ROOT/examples/language-core.tell\"" \
+  "examples/factorial.tell" \
+  "cd \"$ROOT\" && ./releases/tell-linux-amd64 \"$ROOT/examples/factorial.tell\""
+
+echo "Both editor-based recordings were captured from the real VS Code desktop."
