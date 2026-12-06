@@ -69,6 +69,12 @@ jobs:
             echo "Demo media is already up to date."
           else
             git commit -m "docs: record real editor and browser section demos"
+            # Native builds leave temporary artifacts in the checkout. The
+            # media is already committed, so reset/clean those leftovers
+            # before rebasing the generated-media commit onto the newest main.
+            git reset --hard HEAD
+            git clean -fd
+            git status --short
             git fetch origin "${GITHUB_REF_NAME}"
             git rebase "origin/${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"

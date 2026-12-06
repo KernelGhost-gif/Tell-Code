@@ -63,19 +63,29 @@ SETTINGS
 
   local window=""
   for _ in $(seq 1 45); do
-    window="$(xdotool search --onlyvisible --class code 2>/dev/null | tail -n 1 || true)"
-    if [[ -n "$window" ]]; then
-      xdotool windowactivate --sync "$window" || true
-      break
-    fi
+    local largest_area=0
+    for candidate in $(xdotool search --onlyvisible --class code 2>/dev/null || true); do
+      geometry="$(xdotool getwindowgeometry --shell "$candidate" 2>/dev/null || true)"
+      width="$(printf '%s\\n' "$geometry" | awk -F= '$1 == "WIDTH" {print $2}')"
+      height="$(printf '%s\\n' "$geometry" | awk -F= '$1 == "HEIGHT" {print $2}')"
+      if [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]]; then
+        area=$((width * height))
+        if (( area > largest_area )); then
+          largest_area="$area"
+          window="$candidate"
+        fi
+      fi
+    done
+    if [[ -n "$window" ]]; then break; fi
     sleep 1
   done
   if [[ -z "$window" ]]; then
     cat "$log" >&2
-    echo "VS Code did not create a visible window for $name" >&2
+    echo "VS Code did not create a visible editor window for $name" >&2
     return 1
   fi
 
+  xdotool windowactivate --sync "$window" || true
   wmctrl -ir "$window" -b add,maximized_vert,maximized_horz || true
   xdotool windowmove --sync "$window" 0 0 || true
   xdotool windowsize --sync "$window" 2560 1440 || true
@@ -114,9 +124,16 @@ SETTINGS
 
   kill -INT "$recorder" 2>/dev/null || true
   wait "$recorder" 2>/dev/null || true
-  kill "$code_pid" 2>/dev/null || true
-  pkill -f "$profile" 2>/dev/null || true
-  sleep 2
+
+  # Close the VS Code window normally. SIGTERM-killing Electron causes a
+  # crash-recovery dialog to appear in the next recording.
+  xdotool windowactivate --sync "$window" 2>/dev/null || true
+  xdotool key --clearmodifiers alt+F4 2>/dev/null || true
+  for _ in $(seq 1 15); do
+    if ! xdotool search --onlyvisible --class code 2>/dev/null | grep -q .; then break; fi
+    sleep 1
+  done
+  wait "$code_pid" 2>/dev/null || true
 
   test -s "$output"
   echo "Recorded $output"
