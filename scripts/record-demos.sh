@@ -78,9 +78,6 @@ if [[ "$actual" != "$expected" ]]; then
 fi
 for mp4 in "$OUT"/*.mp4; do
   name="$(basename "${mp4%.mp4}")"
-  ffmpeg -hide_banner -loglevel error -y -i "$mp4" \
-    -filter_complex "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=112:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
-    -loop 0 "$OUT/$name.gif"
   rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
   if [[ "$rate" != "25/1" ]]; then
     echo "Normalizing $name.mp4 from $rate to constant 25 fps"
@@ -95,6 +92,9 @@ for mp4 in "$OUT"/*.mp4; do
   rate="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of default=noprint_wrappers=1:nokey=1 "$mp4")"
   [[ "$dimensions" == "2560x1440" ]] || { echo "$name has dimensions $dimensions" >&2; exit 1; }
   [[ "$rate" == "25/1" ]] || { echo "$name has frame rate $rate" >&2; exit 1; }
+  ffmpeg -hide_banner -loglevel error -y -i "$mp4" \
+    -filter_complex "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=112:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
+    -loop 0 "$OUT/$name.gif"
   test -s "$OUT/$name.gif"
   printf 'Verified %-42s %s @ %s fps\n' "$name.mp4" "$dimensions" "$rate"
 done
