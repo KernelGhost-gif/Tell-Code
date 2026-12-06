@@ -1,5 +1,0 @@
-let number i be 0
-while i < 10000:
-    say "benchmark line"
-    set i to i + 1
-end while

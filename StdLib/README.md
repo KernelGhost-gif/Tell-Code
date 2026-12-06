@@ -1,6 +1,6 @@
 # Tell source standard library
 
-These modules run in the Python interpreter and the Go interpreter. The Go bytecode compiler embeds them in the `.tbc` file. TellC imports require source files written in its typed dialect. See the [TellC module reference](../TellC/README.md#local-tell-modules).
+These modules run in the Python interpreter and the Go interpreter. The Go bytecode compiler embeds them in the `.tbc` file. TellC requires import support before it can use these modules.
 
 For a program saved in the repository root, import the modules by their paths in `StdLib`. Tell resolves each path relative to the source file containing the import.
 

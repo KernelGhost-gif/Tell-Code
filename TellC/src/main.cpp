@@ -3,7 +3,6 @@
 #include <llvm/BinaryFormat/MachO.h>
 #endif
 #include "tell/parser.hpp"
-#include "tell/modules.hpp"
 #include "codegen.hpp"
 #ifdef TELL_ENABLE_JIT
 #include "jit.hpp"
@@ -380,12 +379,11 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--check-stdin") {
         std::string source((std::istreambuf_iterator<char>(std::cin)), {});
         try {
-            auto program = tell::resolve_imports(tell::parse(source), "");
+            auto program = tell::parse(source);
             tell::check_program(program);
             return 0;
         } catch (const tell::Error& e) {
-            std::cerr << (e.location.file ? *e.location.file : "<stdin>") << ':' << e.location.line << ':'
-                      << e.location.column << ": " << e.what() << '\n';
+            std::cerr << "<stdin>:" << e.location.line << ':' << e.location.column << ": " << e.what() << '\n';
             return 1;
         } catch (const std::exception& e) {
             std::cerr << "tellc: " << e.what() << '\n';
@@ -507,7 +505,7 @@ int main(int argc, char** argv) {
     }
 
     try {
-        const auto program = tell::resolve_imports(tell::parse(source), input);
+        const auto program = tell::parse(source);
 #ifdef TELL_ENABLE_JIT
         if (jit) return tell::run_jit(program);
 #endif
@@ -568,7 +566,6 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
         if (!libraries.empty()) link_args.push_back("-lc++");
 #elif !defined(_WIN32)
-        link_args.push_back("-lm");
         if (!libraries.empty()) link_args.push_back("-lstdc++");
 #endif
         link_args.push_back("-o"); link_args.push_back(output.c_str());
@@ -577,8 +574,8 @@ int main(int argc, char** argv) {
         }
 #endif
     } catch (const tell::Error& error) {
-        std::cerr << (error.location.file ? *error.location.file : input) << ':' << error.location.line << ':'
-                  << error.location.column << ": " << error.what() << '\n';
+        std::cerr << input << ':' << error.location.line << ':' << error.location.column
+                  << ": " << error.what() << '\n';
         return 1;
     } catch (const std::exception& error) {
         std::cerr << "tellc: " << error.what() << '\n';
