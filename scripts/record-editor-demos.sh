@@ -66,7 +66,7 @@ SETTINGS
     local largest_area=0
     for candidate in $(xdotool search --onlyvisible --class code 2>/dev/null || true); do
       geometry="$(xdotool getwindowgeometry --shell "$candidate" 2>/dev/null || true)"
-      width="$(printf '%s\\n' "$geometry" | awk -F= '$1 == "WIDTH" {print $2}')"
+      width="$(printf '%s\n' "$geometry" | awk -F= '$1 == "WIDTH" {print $2}')"
       height="$(printf '%s\\n' "$geometry" | awk -F= '$1 == "HEIGHT" {print $2}')"
       if [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]]; then
         area=$((width * height))
