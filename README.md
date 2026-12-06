@@ -13,6 +13,8 @@
   <a href="#the-language">Language</a> ·
   <a href="#what-you-get">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#perks-and-quirks">Perks &amp; quirks</a> ·
+  <a href="#project-status">Status</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="#contributing">Contribute</a>
 </p>
@@ -193,8 +195,8 @@ Explore [more examples](examples/) or read the [language specification](docs/LAN
 
 | Area | Available today |
 |---|---|
-| Core language | Variables, expressions, branches, loops, functions, recursion, closures and collections |
-| Data structures | Lists, tuples, sets, dictionaries, slicing and multiple assignment |
+| Core language | Variables, expressions, branches, loops, functions, recursion, closures, named/default arguments and collections |
+| Data structures | Lists, tuples, sets, dictionaries, slicing, indexed updates and multiple assignment |
 | Objects | Constructors, fields, instance methods, single inheritance and overrides |
 | Modules | Relative local `.tell` imports with public exports and import caching |
 | Errors and tests | `Try` / `Raise`, source diagnostics, `Check that` and a Tell source-test runner |
@@ -275,6 +277,38 @@ Tell Studio is a Rust/GPUI editor foundation. It currently opens one Tell file, 
 ### Legacy Python runtime
 
 The Python implementation remains as a deprecated compatibility path. New language features target the Go runtime.
+
+## Perks and quirks
+
+Tell aims to make the common path convenient without pretending every subsystem is equally mature. The following notes are part of the feature contract, not fine print.
+
+### Practical perks
+
+- **A native-first workflow.** The main Go executable runs ordinary Tell programs without Python or Go installed on the target machine. Downloaded binaries can be checked against the repository's SHA-256 manifest.
+- **A useful CLI, not just an interpreter.** Run files or stdin, validate without execution, format source, run source-level tests, keep a persistent REPL, scaffold projects and build supported programs to bytecode.
+- **A language with real structure.** Functions can recurse and close over lexical variables; the object model includes constructors, fields, methods, single inheritance and overrides. Local modules have public exports and per-run import caching.
+- **A bridge to existing tools.** Tell can call public functions from installed Python and Node.js modules. Its package commands can search/install from supported native registries or delegate recipe builds to Luna.
+- **A visible development trail.** The repository includes runnable examples, a shared conformance corpus, unit/integration tests, build workflows, architecture notes and recorded demonstrations in GIF and MP4 form.
+
+### Known quirks and boundaries
+
+| Feature | What to know |
+|---|---|
+| Sentence-shaped syntax | Tell is not free-form English and does not interpret arbitrary instructions. Use the documented keywords, block forms, delimiters and punctuation. Some statement parsing is still line-oriented while the grammar is being unified. |
+| Dynamic and typed Tell | Dynamic Tell is the default. The Go runtime's `--typed` mode is opt-in and incremental: it checks statically knowable cases and enforces declared function signatures, but it is not a complete whole-program type system. Generics and collection element types are not implemented. |
+| Bytecode builds | `tell build` writes a versioned `.tbc` artifact for a documented subset. It runs on the Go VM; it is not a standalone native executable or a promise that every interpreted program can be compiled. Unsupported constructs are rejected with diagnostics. |
+| Go JIT | The initial JIT only targets eligible straight-line numeric functions with explicit `number`/`decimal` signatures on Linux x86-64. Other code falls back to the normal runtime. It does not compile arbitrary Tell programs, and a speed-up should not be assumed without benchmarking. |
+| Python and Node.js bridges | The host runtime and requested packages must already be installed. In the native Go runtime, each foreign call starts a separate process and exchanges JSON values; opaque objects, callbacks and persistent module state do not cross the boundary. |
+| Runtime parity | The Go runtime is the primary implementation; the Python runtime is deprecated. They have separate adapters and some standard-library, edge-case and diagnostic behavior can differ. The shared conformance corpus covers important common cases, not every possible program. |
+| Package commands | `tell pkg` integrates with Luna and native ecosystem package managers; it is not a universal project dependency resolver. Packages may require their own toolchains. Curated build recipes target Linux and are not a promise of package-install support on macOS, Windows, Android or Termux. |
+| TellC | TellC is a separate, strongly typed dialect and C++/LLVM compiler. Its grammar and type model are not interchangeable with the Go runtime's dynamic language. Parser support does not always mean the current executable backend supports that construct; use its dedicated documentation for exact limits. |
+| Tell Studio | Studio is an early Rust/GPUI single-file editor that can open, edit, save and run a Tell file. Multi-tab projects, syntax highlighting, diagnostics, undo/redo, LSP integration, debugging and project search are still future work. |
+| Security | Tell is an interpreter, not a sandbox. Programs, imported modules and foreign code run with the launching user's permissions. Only execute code and package recipes you trust. |
+| Resource limits | Tell function-call depth defaults to 64 and loop/range iterations default to 1,000,000; both can be configured. These limits do not cap memory use, wall-clock time inside one operation or work done by external/native calls. |
+
+For subsystem-specific details, see [Execution Engines](docs/EXECUTION_ENGINES.md), [Typed Tell](docs/TYPED_TELL.md), [Interoperability](docs/INTEROPERABILITY.md), [Package Management](docs/PACKAGES.md), [Security](docs/SECURITY.md), [TellC](TellC/README.md) and [Tell Studio](studio/README.md).
+
+---
 
 ## Examples worth opening
 
@@ -375,9 +409,22 @@ cd .. && python -m unittest discover -s tests -v
 <p align="right"><sub><a href="assets/demos/11-project-status.mp4">Watch this section's real demo · MP4 · 1440p · 25 fps</a></sub></p>
 
 
-Tell is actively evolving. The current focus is improving grammar and cross-runtime conformance, expanding the bytecode VM, growing the JIT's supported subset, and developing TellC and Tell Studio.
+Tell is actively evolving. The Go runtime is the recommended implementation for ordinary Tell programs; the typed dialect, bytecode compiler and JIT are incremental features, while TellC and Tell Studio are separate projects with their own maturity levels.
 
-A few things are **not** implemented yet: Tell has no native package engine or dependency resolver (package builds and installs use the optional Luna backend and curated catalogue), debugger or complete language server. The native bytecode compiler supports a documented subset, and the JIT supports only a narrow numeric subset. The Python runtime is deprecated. The [engineering audit](docs/ENGINEERING_AUDIT.md) tracks known gaps.
+| Component | Current status |
+|---|---|
+| Go runtime and CLI | Primary implementation; recommended for new programs |
+| Dynamic Tell | Default execution mode and broadest supported Go-runtime path |
+| Typed Tell | Opt-in, incremental type checking and typed function signatures |
+| `.tbc` bytecode VM | Compiles and runs a supported subset on the Go runtime |
+| Go native JIT | Experimental, narrow typed-numeric subset on Linux x86-64 |
+| TellC | Separate C++17/LLVM compiler for a strongly typed Tell dialect |
+| Tell Studio | Early Rust/GPUI single-file desktop editor |
+| Python runtime and Tk IDE | Deprecated compatibility components; new features target Go and Rust |
+
+The project does not yet provide a full debugger, a complete language server, a universal project dependency resolver or full compiler coverage for every interpreted construct. The [engineering audit](docs/ENGINEERING_AUDIT.md) and subsystem guides track the exact gaps.
+
+The six Go runtime binaries are provided for Linux, macOS and Windows on amd64/arm64. This build matrix is separate from package-recipe support: the curated package recipes currently target Linux. Cross-compiling a binary for a platform should not be confused with validating every feature or package workflow on that platform.
 
 Tell is an interpreter, **not a sandbox**. Programs and foreign modules run with the permissions of the user who launches them. Do not execute untrusted code as if it were isolated; read the [security notes](docs/SECURITY.md).
 
