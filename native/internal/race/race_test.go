@@ -343,3 +343,14 @@ func TestLegacyCoreOracleStillComparesProcessOutputBetweenEngines(t *testing.T) 
 		t.Fatalf("pairwise process mismatch must mark both engines divergent: %#v", result.Engines)
 	}
 }
+func TestStaticTypeCheckIsIncompatibleWithExecutionOnlyVMEngines(t *testing.T) {
+	caseFile := TestCase{Name: "static type check", Filename: "types.tell", SourceCode: "let number n be 1", TypeCheck: true}
+	for _, engine := range []EngineName{GoBytecode, GoJIT} {
+		t.Run(string(engine), func(t *testing.T) {
+			result := executeEngine(Options{}, engine, caseFile)
+			if result.Status != StatusIncompatible {
+				t.Fatalf("type-check-only case got %s, want INCOMPATIBLE: %#v", result.Status, result)
+			}
+		})
+	}
+}

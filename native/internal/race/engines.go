@@ -113,13 +113,13 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		}
 		run = process(ctx, tell, args, workdir, stdin)
 	case GoBytecode:
+		if test.TypeCheck {
+			run.incompat, run.reason = true, "bytecode engine does not provide the static --types check process mode"
+			break
+		}
 		tell := resolveTell(options.TellPath)
 		if tell == "" {
 			run.unavail, run.reason = true, "native Tell executable not found"
-			break
-		}
-		if test.TypeCheck {
-			run = process(ctx, tell, []string{"check", "--types", filename}, workdir, "")
 			break
 		}
 		artifact := filepath.Join(workdir, "program.tbc")
@@ -136,13 +136,13 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 			run = process(ctx, tell, append(append([]string{}, limits...), "--engine", "interp", artifact), workdir, stdin)
 		}
 	case GoJIT:
+		if test.TypeCheck {
+			run.incompat, run.reason = true, "JIT engine does not provide the static --types check process mode"
+			break
+		}
 		tell := resolveTell(options.TellPath)
 		if tell == "" {
 			run.unavail, run.reason = true, "native Tell executable not found"
-			break
-		}
-		if test.TypeCheck {
-			run = process(ctx, tell, []string{"check", "--types", filename}, workdir, "")
 			break
 		}
 		// Compile separately so a source outside the bytecode/JIT subset is not
