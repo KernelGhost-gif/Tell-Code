@@ -7,7 +7,7 @@ import "strings"
 // the established declaration implementation.
 func (r *runtime) declareLivingShape(e *env, name string, value any, annotation string, constant bool) error {
 	shape, err := ParseShapeDescriptor(annotation)
-	if err != nil || !shape.isCollection() {
+	if err != nil || !shape.isLivingShape() {
 		return r.declare(e, name, value, annotation, constant)
 	}
 	if e.constants[name] {
@@ -36,7 +36,7 @@ func (r *runtime) assignLivingShape(e *env, name string, value any) error {
 	}
 	if annotation, exists := e.types[name]; exists {
 		shape, err := ParseShapeDescriptor(annotation)
-		if err == nil && shape.isCollection() {
+		if err == nil && shape.isLivingShape() {
 			shaped, err := shapeCollectionValue(value, shape)
 			if err != nil {
 				return fail("type mismatch for %q: %v", name, err)

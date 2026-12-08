@@ -1,12 +1,12 @@
 package tell
-func semanticBindingForType(annotation string)semanticBinding{binding:=semanticBinding{annotation:annotation};if shape,err:=ParseShapeDescriptor(annotation);err==nil&&shape.isCollection(){binding.shape=shapePointer(shape)};return binding}
+func semanticBindingForType(annotation string)semanticBinding{binding:=semanticBinding{annotation:annotation};if shape,err:=ParseShapeDescriptor(annotation);err==nil&&shape.isLivingShape(){binding.shape=shapePointer(shape)};return binding}
 func attachedCollectionShape(expr expression,bindings map[string]semanticBinding)*ShapeDescriptor{
  switch value:=expr.(type){
  case nameExpression:if binding,ok:=bindings[value.name];ok&&binding.shape!=nil{return shapePointer(*binding.shape)}
  case indexExpression:
   parent:=attachedCollectionShape(value.value,bindings);if parent==nil{return nil};var child ShapeDescriptor
   switch parent.Kind{case ShapeList,ShapeSet:child=shapeChild(parent.Element);case ShapeDictionary:child=shapeChild(parent.Value);default:return nil}
-  if child.isCollection(){return shapePointer(child)}
+  if child.isLivingShape(){return shapePointer(child)}
  }
  return nil
 }
