@@ -1,27 +1,27 @@
-# README section recordings
+# README section demos
 
-Each main README heading has its own MP4 and matching GIF preview. Recordings now use the interface that best demonstrates each subject instead of presenting every section as a terminal session.
+Each major README section has its own animated MP4 and matching GIF preview. The recordings are graphical explainers built from vector layouts, animated cards, syntax panels and architecture diagrams—not screen captures of GitHub, VS Code or a terminal.
 
-| README section | Recording style | What appears |
+| README section | Visual treatment | What the animation explains |
 |---|---|---|
-| Code should explain itself | VS Code + integrated terminal | Checked-in hello program in the editor, then native runtime execution |
-| Why Tell? | Browser | The real README explanation and actual hello.tell source |
-| Quick start | Terminal | Version check, source validation, first run and source tests |
-| The language | VS Code + integrated terminal | Real language examples in the editor and native runtime output |
-| What you get | Browser | The repository's collections, objects and standard-library documentation |
-| How it works | Browser | Architecture, execution engines and grammar reference |
-| The wider Tell toolchain | Browser | Actual Tell Studio and TellC project documentation and native source tree |
-| Examples worth opening | Browser | The checked-in examples directory and real Tell source files |
-| Documentation | Browser | Documentation directory, language specification and CLI reference |
-| Build and test | Terminal | Native Go package tests, vet checks and Tell source tests |
-| Project status | Browser | Real GitHub Actions workflow pages and commit history |
-| Contributing | Browser | Repository issue tracker, pull requests and engineering audit |
-| License | Browser | Checked-in MIT license and third-party notices |
+| Code should explain itself | Syntax and output panels | Sentence-shaped source beside its runtime result |
+| Why Tell? | Side-by-side comparison and feature cards | Readable syntax, structure and native execution |
+| Quick start | Four-step animated flow | Download, check, run and test |
+| The language | Feature map and code panel | Variables, control flow, functions and recursion |
+| What you get | Capability cards | Collections, objects, modules, libraries and tooling |
+| How it works | Pipeline and execution stack | Source parsing, interpreter, bytecode VM and JIT boundaries |
+| The wider Tell toolchain | Orbit diagram and component cards | Go runtime, TellC, Studio and legacy Python roles |
+| Examples worth opening | Example cards and recursion flow | Real checked-in example programs and concepts |
+| Documentation | Layer map and reference cards | Language specification, runtime guides and engineering notes |
+| Build and test | Validation flow and check cards | Go tests, vet, native build and Tell source tests |
+| Project status | Maturity cards and boundary stack | What is primary, incremental, experimental or early |
+| Contributing | Contribution flow and checklist cards | Explore, understand, implement and verify |
+| License | Permission cards and dependency stack | MIT permissions and third-party notices |
 
-The VS Code clips are captured from desktop sessions with real source files open and the native executable invoked in the integrated terminal. Browser clips are recorded from Chromium while navigating the repository's actual GitHub pages; they are not mock web-app screens. The two terminal clips use VHS to type and execute real commands.
+The source examples and feature descriptions are based on the repository. The workflow builds and validates the native runtime and representative programs before rendering the graphical explainers. The on-screen source/output examples are explanatory visualisations; the README and linked guides remain the source of truth for exact syntax and runtime limits.
 
-All MP4 masters target **2560 × 1440 at 25 fps**. GIF previews are generated from the matching MP4s. The workflow validates the Tell runtime and example programs before capture, then verifies the dimensions and frame rate of all 13 outputs.
+All MP4 masters target **2560 × 1440 at 25 fps**. GIF previews are generated from their matching MP4s. The workflow checks the frame dimensions and frame rate for all 13 outputs.
 
-To rebuild the recordings on Linux, install Go, Docker, FFmpeg, VS Code, Xvfb, xdotool, wmctrl, Node.js and Playwright Chromium, then run **./scripts/record-demos.sh**.
+To rebuild the media on Linux, install Go, Node.js, FFmpeg and Playwright Chromium, then run **./scripts/record-demos.sh**. The graphical renderer is **demos/graphics/render.cjs**.
 
-Frame-rate normalization is part of the build: recordings captured with variable timestamps are re-encoded to constant 25 fps before the output checks run. This keeps editor, browser and terminal clips consistent without relaxing the resolution or frame-rate validation.
+The workflow no longer installs VS Code, Docker/VHS or a desktop session. It uses Chromium to render the animated vector scenes and FFmpeg to encode MP4 masters and GIF previews.
