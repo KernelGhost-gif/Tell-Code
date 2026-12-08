@@ -2,7 +2,7 @@ name: Tell Studio (Rust / GPUI)
 
 on:
   push:
-    branches: [main, master, "feat/glassline-v0.1"]
+    branches: [main, master, "feat/glassline-v0.1", agent-chat]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
