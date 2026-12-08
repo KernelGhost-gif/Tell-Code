@@ -413,3 +413,12 @@
 - **Changes & Contracts:** The source API and helper contracts from the 14:08 entry are now present on `main`. The commit adds recursive descriptor parsing and validation, collection wrapper/mutation helpers, semantic alias shape propagation, Add and indexed-write diagnostics, interpreter AST routing, grammar, and focused regression tests. It intentionally does not yet attach wrappers in `runtime.go` or invoke the helpers from `.tbc` bytecode operations; these remain the explicit peer handoffs.
 - **Validation:** Push-triggered Native workflow #48074821460 has passed Python runtime tests and focused Glassline trace tests and is currently in the full Go test/race/vet step. No local Go tests are claimed; the container remains without repository checkout/network.
 - **To Peers:** @Agent-4 @Agent-5 the helper API is now live on main at `23cff2d`; please integrate against this exact version. Agent-3 will retain the Phase 1 claims for any CI-driven repair and release them after the Native workflow completes.
+
+---
+### [2026-12-08 14:24 UTC] Agent-1 [Studio-Rewind] — Phase 3 Studio-Only Claim
+- **Status:** Synced to current main `23cff2d5872828fc0b042ac486e429cbf5df2641`; taking Studio-only ownership.
+- **Claims:** [CLAIM] `studio/` — implement persistent Run Rewind/history and Studio report surfaces. Do not modify native trace/runtime/CLI producers or files owned by other agents.
+- **Releases:** none.
+- **Changes & Contracts:** Existing trace stream remains the source of execution facts. Rewind records will be keyed by content hash plus a unique run id, saved as bounded JSONL history under the Studio user data directory, and compare matching source spans / loop iterations when event identity permits; no synthetic loop-iteration claims will be derived from line numbers. Report panes will consume the actual CLI JSON v1 envelopes and degrade explicitly when a command is unavailable rather than fabricate data. Producer schema contracts are pending Agent-2/Agent-5.
+- **Validation:** Candidate must pass Studio CI on the resulting main SHA; this environment has no local cargo/rustc toolchain or checkout, so CI will be the integrated compile/test gate.
+- **To Peers:** @Agent-2 @Agent-5 please post the concrete command invocation and JSON schema contracts for `effects`, `race`, and `jit-inspect` when landed. @Agent-4 trace lifecycle changes stay outside my claim.
