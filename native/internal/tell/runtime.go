@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	goruntime "runtime"
 	"unicode/utf8"
 )
 
@@ -39,7 +41,12 @@ func (e *env) set(name string, v any) { e.values[name] = v }
 type callable func([]any) (any, error)
 type namedCallable func([]any, map[string]any) (any, error)
 type pythonModule struct{ name string }
-type pythonFunction struct{ module, name string }
+type pythonFunction struct {
+	module string
+	name string
+	runtime *runtime
+	signature *XRayFunction
+}
 type userFunction struct {
 	name       string
 	params     []string
@@ -98,9 +105,20 @@ type runtime struct {
 	jitCache        map[[32]byte]*nativeCode
 	jitUnsupported  map[[32]byte]bool
 	jitStats        EngineStats
+
+	foreignMu         sync.Mutex
+	foreignWorkers    map[string]*foreignWorker
+	foreignSignatures map[string]map[string]XRayFunction
+	foreignClosed     bool
 }
 
 func typeMatches(typeName string, value any, e *env) (bool, error) {
+	if shape, err := ParseShapeDescriptor(typeName); err == nil && shape.isLivingShape() {
+		if err := shape.Validate(value); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	switch strings.ToLower(typeName) {
 	case "any":
 		return true, nil
@@ -179,9 +197,20 @@ func typeMatches(typeName string, value any, e *env) (bool, error) {
 	}
 }
 
+func shapeValueForAnnotation(value any, annotation string) (any, error) {
+	shape, err := ParseShapeDescriptor(annotation)
+	if err != nil || !shape.isLivingShape() {
+		return value, nil
+	}
+	return shapeCollectionValue(value, shape)
+}
+
 func (r *runtime) checkType(annotation string, value any, e *env, name string) error {
 	match, err := typeMatches(annotation, value, e)
 	if err != nil {
+		if shape, parseErr := ParseShapeDescriptor(annotation); parseErr == nil && shape.isLivingShape() {
+			return fail("type mismatch for %q: %v", name, err)
+		}
 		return err
 	}
 	if !match {
@@ -201,6 +230,11 @@ func (r *runtime) declare(e *env, name string, value any, typeName string, const
 		if err := r.checkType(typeName, value, e, name); err != nil {
 			return err
 		}
+		shaped, err := shapeValueForAnnotation(value, typeName)
+		if err != nil {
+			return fail("type mismatch for %q: %v", name, err)
+		}
+		value = shaped
 		e.types[name] = typeName
 	}
 	if constant {
@@ -218,6 +252,11 @@ func (r *runtime) assign(e *env, name string, value any) error {
 		if err := r.checkType(typeName, value, e, name); err != nil {
 			return err
 		}
+		shaped, err := shapeValueForAnnotation(value, typeName)
+		if err != nil {
+			return fail("type mismatch for %q: %v", name, err)
+		}
+		value = shaped
 	}
 	e.set(name, value)
 	return nil
@@ -227,34 +266,33 @@ func (r *runtime) assignMany(e *env, names []string, values []any, constant bool
 	if len(names) != len(values) {
 		return fail("multiple assignment expected %d values, got %d", len(names), len(values))
 	}
+	prepared := append([]any(nil), values...)
 	for index, name := range names {
 		if constant {
 			if e.constants[name] {
 				return fail("constant %q cannot be redeclared", name)
 			}
-			if annotation, ok := e.types[name]; ok {
-				if err := r.checkType(annotation, values[index], e, name); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if e.constants[name] {
+		} else if e.constants[name] {
 			return fail("constant %q cannot be reassigned", name)
 		}
 		if annotation, ok := e.types[name]; ok {
-			if err := r.checkType(annotation, values[index], e, name); err != nil {
+			if err := r.checkType(annotation, prepared[index], e, name); err != nil {
 				return err
 			}
+			shaped, err := shapeValueForAnnotation(prepared[index], annotation)
+			if err != nil {
+				return fail("type mismatch for %q: %v", name, err)
+			}
+			prepared[index] = shaped
 		}
 	}
 	for index, name := range names {
 		if constant {
-			if err := r.declare(e, name, values[index], "", true); err != nil {
+			if err := r.declare(e, name, prepared[index], "", true); err != nil {
 				return err
 			}
 		} else {
-			e.set(name, values[index])
+			e.set(name, prepared[index])
 		}
 	}
 	return nil
@@ -313,36 +351,65 @@ func NewSession(input io.Reader, output io.Writer) *Session {
 }
 
 func NewSessionWithLimits(input io.Reader, output io.Writer, limits ExecutionLimits) *Session {
-	return &Session{runtime: newRuntime("<memory>", input, output, limits)}
+	session := &Session{runtime: newRuntime("<memory>", input, output, limits)}
+	goruntime.SetFinalizer(session, func(value *Session) { _ = value.Close() })
+	return session
 }
 
 func (s *Session) Exec(source, filename string) error {
-	nodes, err := parse(source, filename)
-	if err != nil {
-		return err
+	defer goruntime.KeepAlive(s)
+	if s == nil || s.runtime == nil {
+		return fail("cannot execute a nil Tell session")
 	}
 	r := s.runtime
+	r.foreignMu.Lock()
+	closed := r.foreignClosed
+	r.foreignMu.Unlock()
+	if closed {
+		return fail("Tell session is closed")
+	}
+	nodes, err := parse(source, filename)
+	if err != nil {
+		_ = r.stopForeignWorkers()
+		return err
+	}
 	r.filename = filename
+	r.registerForeignSignatures(source, filename)
 	err = r.execute(nodes, r.global)
 	if err != nil {
 		var signalErr signal
 		if errors.As(err, &signalErr) {
 			switch signalErr.kind {
 			case "return":
-				return fail("give back can only be used inside a function")
+				err = fail("give back can only be used inside a function")
 			case "break", "continue":
-				return fail("loop control can only be used inside a loop")
+				err = fail("loop control can only be used inside a loop")
 			}
 		}
 	}
+	if err != nil {
+		_ = r.stopForeignWorkers()
+	}
 	return err
+}
+
+// Close terminates this session's resident Python and JavaScript workers.
+// It is safe to call more than once.
+func (s *Session) Close() error {
+	if s == nil || s.runtime == nil {
+		return nil
+	}
+	goruntime.SetFinalizer(s, nil)
+	return s.runtime.closeForeignSessions()
 }
 
 func Run(source, filename string) error {
 	return RunWithIO(source, filename, os.Stdin, os.Stdout)
 }
 func RunWithIO(source, filename string, input io.Reader, output io.Writer) error {
-	return NewSession(input, output).Exec(source, filename)
+	session := NewSession(input, output)
+	defer session.Close()
+	return session.Exec(source, filename)
 }
 func (r *runtime) installBuiltins(e *env) {
 	wrap := func(f func([]any) (any, error)) any { return callable(f) }
@@ -583,7 +650,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if !isCallableValue(a[0]) {
 			return nil, fail("map expects a function as its first argument")
 		}
-		values, ok := a[1].([]any)
+		values, ok := unwrapShapedCollection(a[1]).([]any)
 		if !ok {
 			return nil, fail("map expects a list as its second argument")
 		}
@@ -604,7 +671,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if !isCallableValue(a[0]) {
 			return nil, fail("filter expects a function as its first argument")
 		}
-		values, ok := a[1].([]any)
+		values, ok := unwrapShapedCollection(a[1]).([]any)
 		if !ok {
 			return nil, fail("filter expects a list as its second argument")
 		}
@@ -627,7 +694,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if !isCallableValue(a[0]) {
 			return nil, fail("reduce expects a function as its first argument")
 		}
-		values, ok := a[1].([]any)
+		values, ok := unwrapShapedCollection(a[1]).([]any)
 		if !ok {
 			return nil, fail("reduce expects a list as its second argument")
 		}

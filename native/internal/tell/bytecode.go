@@ -28,11 +28,12 @@ type BytecodeInstruction struct {
 
 // BytecodeProgram is the versioned on-disk representation emitted by Compile.
 type BytecodeProgram struct {
-	Format       string                `json:"format"`
-	Instructions []BytecodeInstruction `json:"instructions"`
-	Functions    []BytecodeFunction    `json:"functions,omitempty"`
-	Classes      []BytecodeClass       `json:"classes,omitempty"`
-	Modules      []BytecodeModule      `json:"modules,omitempty"`
+	Format         string                `json:"format"`
+	Instructions   []BytecodeInstruction `json:"instructions"`
+	Functions      []BytecodeFunction    `json:"functions,omitempty"`
+	Classes        []BytecodeClass       `json:"classes,omitempty"`
+	Modules        []BytecodeModule      `json:"modules,omitempty"`
+	ForeignImports []XRayImport          `json:"foreign_imports,omitempty"`
 }
 
 // BytecodeModule embeds one compiled local module so the artifact is self-contained.
@@ -143,6 +144,12 @@ func (context *bytecodeCompiler) compileProgram(source, filename string) (Byteco
 	}
 	c.emit("HALT")
 	program := BytecodeProgram{Format: bytecodeFormat, Instructions: c.code, Functions: functions, Classes: classes}
+	if strings.Contains(strings.ToLower(source), "use the python library called ") ||
+		strings.Contains(strings.ToLower(source), "use the javascript library called ") {
+		if document, xrayErr := XRaySource(source, filename); xrayErr == nil && document != nil {
+			program.ForeignImports = document.Imports
+		}
+	}
 	if err := validateBytecode(program.Instructions, "HALT", len(program.Functions), len(program.Classes), false); err != nil {
 		return BytecodeProgram{}, err
 	}
@@ -1209,6 +1216,10 @@ func RunBytecodeWithEngine(data []byte, filename string, input io.Reader, output
 	}
 	r := newRuntime(filename, input, output, limits)
 	r.bytecodeModules = compiledModules
+	r.registerForeignImports(program.ForeignImports)
+	for _, module := range compiledModules {
+		r.registerForeignImports(module.ForeignImports)
+	}
 	r.executionEngine = engine
 	r.jitHotThreshold = hotThreshold
 	_, executionErr := executeBytecodeCode(r, program.Instructions, program.Functions, program.Classes)
@@ -2223,12 +2234,12 @@ func bytecodeMember(r *runtime, value any, name string, functions []BytecodeFunc
 		if strings.HasPrefix(name, "_") || !pythonIdentifier.MatchString(name) {
 			return nil, fail("invalid or private Python member %q", name)
 		}
-		return pythonFunction{module: object.name, name: name}, nil
+		return pythonFunction{module: object.name, name: name, runtime: r, signature: r.foreignSignature("python", object.name, name)}, nil
 	case javascriptModule:
 		if strings.HasPrefix(name, "_") || !javaScriptIdentifier.MatchString(name) {
 			return nil, fail("invalid or private JavaScript member %q", name)
 		}
-		return javascriptFunction{module: object.name, name: name}, nil
+		return javascriptFunction{module: object.name, name: name, runtime: r, signature: r.foreignSignature("javascript", object.name, name)}, nil
 	case map[string]any:
 		member, ok := object[name]
 		if !ok {
