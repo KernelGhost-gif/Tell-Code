@@ -6,6 +6,7 @@
   <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml"><img alt="Native runtime CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/native.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml"><img alt="Tell Studio CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/studio.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml"><img alt="TellC LLVM CI" src="https://github.com/KernelGhost-gif/Tell-Code/actions/workflows/tellc.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KernelGhost-gif/Tell-Code"><img alt="Repository visitors" src="https://hits.sh/github.com/KernelGhost-gif/Tell-Code.svg?style=flat&amp;color=72e7ff&amp;label=Visitors"></a>
 </p>
 
 <p>
