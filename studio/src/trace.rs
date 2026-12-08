@@ -1,11 +1,11 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
 const MAX_TRACE_EVENTS: usize = 5_000;
 const MAX_STDOUT_BYTES: usize = 256 * 1024;
 const STDOUT_TRUNCATION_MARKER: &str = "… earlier output omitted …\n";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceEvent {
     #[serde(rename = "v")]
     pub version: u32,
@@ -29,9 +29,15 @@ pub struct TraceEvent {
     pub result: Option<String>,
     pub limit: Option<usize>,
     pub success: Option<bool>,
+    /// Explicit runtime loop identity; absent in legacy trace streams.
+    #[serde(default)]
+    pub loop_id: Option<u64>,
+    /// One-based iteration in loop_id; not derived from source-line repetition.
+    #[serde(default)]
+    pub iteration: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceBinding {
     pub name: String,
     #[serde(rename = "type")]
@@ -40,7 +46,7 @@ pub struct TraceBinding {
     pub shape: Option<TraceShape>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceShape {
     pub kind: String,
     pub length: usize,
@@ -229,6 +235,8 @@ mod tests {
                 result: None,
                 limit: None,
                 success: None,
+                loop_id: None,
+                iteration: None,
             });
         }
         assert_eq!(state.events.len(), MAX_TRACE_EVENTS);

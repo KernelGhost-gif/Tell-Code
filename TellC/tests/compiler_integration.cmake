@@ -113,7 +113,7 @@ if(NOT uncaught_result EQUAL 1 OR NOT uncaught_output STREQUAL "" OR NOT uncaugh
 endif()
 compile_and_run(mutable_collections tests/fixtures/mutable_collections.tell "5\n7\n9\n5\n2\n7\n2\n3\n4\n9\n8\ntwo\nitem not found in list\n2\n1\n3\n2\nfalse\n")
 expect_compile_failure(mutable_type tests/fixtures/mutable_type.tell "expected 'number', got 'text'")
-expect_compile_failure(mutable_target tests/fixtures/mutable_target.tell "add and remove require a list or vector")
+expect_compile_failure(mutable_target tests/fixtures/mutable_target.tell "add and remove require a list, vector, or set")
 compile_and_run(operators tests/fixtures/operators.tell "2\n7\n5\n-6\n16\n-2\n13\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ninvalid shift\nshift out of range\n")
 file(WRITE "${TELL_WORK_DIR}/hashmap_input.txt" "Ada\n")
 compile_and_run(hashmaps tests/fixtures/hashmaps.tell "5\n2\ntrue\nfalse\n7\nfalse\n2\n3\nkey not found in hashmap\nkey not found in hashmap\n2.5\n9.5\n1\n2\ntrue\n512\n0\n0\n19\n"
@@ -190,3 +190,4 @@ if(TELL_VALGRIND_EXECUTABLE)
   endif()
   message(STATUS "PASS: hashmap allocations released on uncaught errors (Valgrind)")
 endif()
+compile_and_run(collection_features tests/fixtures/collection_features.tell "7\nlabel\ninner\n0\nlabel\n8\n5\n3\n1\n0\n3\n5\nslice step cannot be zero\ndestructuring arity mismatch\n20\n10\n2\ntwo\n3\nthree\n2\ntrue\nfalse\n0\nAda\nLin\nKay\n1\n1\n[2, 4]\n[2, 3]\n15\n10\ncallback failed\n(0, a)\n(1, b)\ntrue\ntrue\ntrue\nfalse\n(set([1, 2]), [3], (4,))\n9\n8\n9\nzero\none and a half\n1.5\nNaN cannot be a hashmap key\n")

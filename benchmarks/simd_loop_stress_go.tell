@@ -1,0 +1,84 @@
+# Go-runtime counterpart to simd_loop_stress.tell. The arithmetic and loop
+# structure are kept equivalent; only TellC's explicit collection types are
+# replaced with the Go runtime's dynamically typed list declarations.
+
+Let length be 16387.
+Let ring_length be 257.
+Let source_values be [].
+Let transformed be [].
+Let ring be [].
+
+Let initialize_index be 0.
+While initialize_index is less than length:
+    Add initialize_index to source_values.
+    Add 0 to transformed.
+    Set initialize_index to initialize_index plus 1.
+End while.
+
+Let ring_initialize_index be 0.
+While ring_initialize_index is less than ring_length:
+    Add 0 to ring.
+    Set ring_initialize_index to ring_initialize_index plus 1.
+End while.
+
+Let vector_index be 0.
+While vector_index is less than length:
+    Let lane be source_values[vector_index].
+    Let affine_value be (lane times 3) plus 7.
+    Set transformed[vector_index] to affine_value.
+    Set vector_index to vector_index plus 1.
+End while.
+
+Let unrolled_index be 0.
+Let unrolled_checksum be 0.
+While unrolled_index plus 3 is less than length:
+    Set unrolled_checksum to unrolled_checksum plus transformed[unrolled_index].
+    Set unrolled_checksum to unrolled_checksum plus transformed[unrolled_index plus 1].
+    Set unrolled_checksum to unrolled_checksum plus transformed[unrolled_index plus 2].
+    Set unrolled_checksum to unrolled_checksum plus transformed[unrolled_index plus 3].
+    Set unrolled_index to unrolled_index plus 4.
+End while.
+
+While unrolled_index is less than length:
+    Set unrolled_checksum to unrolled_checksum plus transformed[unrolled_index].
+    Set unrolled_index to unrolled_index plus 1.
+End while.
+
+Let ring_cursor be 0.
+Let wrapped_count be 0.
+Let stream_index be 0.
+While stream_index is less than length:
+    Set ring[ring_cursor] to ring[ring_cursor] plus transformed[stream_index].
+    Set ring_cursor to ring_cursor plus 1.
+    If ring_cursor is equal to ring_length:
+        Set ring_cursor to 0.
+        Set wrapped_count to wrapped_count plus 1.
+    End if.
+    Set stream_index to stream_index plus 1.
+End while.
+
+Let ring_checksum be 0.
+Let ring_scan_index be 0.
+Let branch_phase be 0.
+Let phase_wraps be 0.
+While ring_scan_index is less than ring_length:
+    Set ring_checksum to ring_checksum plus ring[ring_scan_index].
+    If branch_phase is equal to 4:
+        Set branch_phase to 0.
+        If ring_scan_index is less than ring_length minus 1:
+            Set phase_wraps to phase_wraps plus 1.
+        End if.
+    Otherwise:
+        Set branch_phase to branch_phase plus 1.
+    End if.
+    Set ring_scan_index to ring_scan_index plus 1.
+End while.
+
+Let first_ring_value be ring[0].
+Let last_full_bucket be ring[195].
+Let first_short_bucket be ring[196].
+Say "unrolled checksum: {unrolled_checksum}".
+Say "ring checksum: {ring_checksum}".
+Say "ring wraps: {wrapped_count}".
+Say "phase wraps: {phase_wraps}".
+Say "ring boundaries: {first_ring_value}, {last_full_bucket}, {first_short_bucket}".

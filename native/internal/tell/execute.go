@@ -116,6 +116,7 @@ func (r *runtime) execNode(n node, e *env) error {
 		if err != nil {
 			return err
 		}
+		v = unwrapShapedCollection(v)
 		items, ok := v.([]any)
 		if tuple, isTuple := v.(tupleValue); isTuple {
 			items, ok = []any(tuple), true
@@ -244,9 +245,9 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 			return r.assignMany(e, statement.names, values, statement.constant)
 		}
 		if statement.constant || statement.annotation != "" {
-			return r.declare(e, statement.names[0], value, statement.annotation, statement.constant)
+			return r.declareLivingShape(e, statement.names[0], value, statement.annotation, statement.constant)
 		}
-		return r.assign(e, statement.names[0], value)
+		return r.assignLivingShape(e, statement.names[0], value)
 	case "call":
 		return nil
 	case "set":
@@ -257,7 +258,7 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 			}
 			return r.assignMany(e, statement.names, values, false)
 		}
-		return r.assign(e, statement.names[0], value)
+		return r.assignLivingShape(e, statement.names[0], value)
 	case "remember_field":
 		instance, getErr := e.get("this")
 		if getErr != nil {
@@ -289,20 +290,7 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 		if targetErr != nil { return targetErr }
 		index, targetErr := r.evalExpression(indexTarget.index, e)
 		if targetErr != nil { return targetErr }
-		switch collection := container.(type) {
-		case []any:
-			number, numberErr := numberValue(index)
-			if numberErr != nil { return numberErr }
-			position := int(number)
-			if position < 0 { position += len(collection) }
-			if position < 0 || position >= len(collection) { return fail("list index out of range") }
-			collection[position] = value
-		case map[string]any:
-			collection[fmt.Sprint(index)] = value
-		default:
-			return fail("this value does not support indexed assignment")
-		}
-		return nil
+		return collectionSetIndex(container, index, value)
 	case "import_python":
 		module, importErr := newPythonModule(statement.source)
 		if importErr != nil { return fail("%v", importErr) }
@@ -326,37 +314,17 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 	case "add":
 		collection, getErr := e.get(statement.names[0])
 		if getErr != nil { return getErr }
-		switch items := collection.(type) {
-		case []any:
-			e.set(statement.names[0], append(items, value))
-		case setValue:
-			if !setContains(items, value) { e.set(statement.names[0], append(items, value)) }
-		default:
-			return fail("%q does not support adding items", statement.names[0])
-		}
+		updated, addErr := collectionAdd(collection, value)
+		if addErr != nil { return fail("%q: %v", statement.names[0], addErr) }
+		e.set(statement.names[0], updated)
 		return nil
 	case "remove":
 		collection, getErr := e.get(statement.names[0])
 		if getErr != nil { return getErr }
-		switch items := collection.(type) {
-		case []any:
-			for index, item := range items {
-				if valuesEqual(item, value) {
-					e.set(statement.names[0], append(items[:index], items[index+1:]...))
-					return nil
-				}
-			}
-		case setValue:
-			for index, item := range items {
-				if valuesEqual(item, value) {
-					e.set(statement.names[0], append(items[:index], items[index+1:]...))
-					return nil
-				}
-			}
-		default:
-			return fail("%q does not support removing items", statement.names[0])
-		}
-		return fail("item %q was not found", display(value))
+		updated, removeErr := collectionRemove(collection, value)
+		if removeErr != nil { return fail("%q: %v", statement.names[0], removeErr) }
+		e.set(statement.names[0], updated)
+		return nil
 	case "ask":
 		_, err = fmt.Fprint(r.output, display(value))
 		if err != nil { return err }

@@ -11,16 +11,16 @@ directory.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, ZIG_VERBOSE_LINK="1", ZIG_GLOBAL_CACHE_DIR=cache,
            ZIG_LOCAL_CACHE_DIR=str(directory / "cache"))
 probe = directory / "probe.cpp"
-probe.write_text("int main() { return 0; }\n")
+probe.write_text("#include <math.h>\nint main() { return (int)(sqrt(4.0) + sin(1.0)); }\n")
 cpp_libraries = ("libc++abi.a", "libc++.a", "libunwind.a")
-runtime_files = ("crt1.o", *cpp_libraries, "libc.a", "libzigc.a", "libcompiler_rt.a")
+runtime_files = ("crt1.o", *cpp_libraries, "libc.a", "libm.a", "libzigc.a", "libcompiler_rt.a")
 assembly = ['.section .rodata']
 header = ['#pragma once']
 
 for arch in ("x86_64", "aarch64"):
     link = subprocess.run(
         [zig, "c++", "-target", f"{arch}-linux-musl", "-mcpu=baseline",
-         "-O2", "-static", "-no-pie", str(probe), "-o", str(directory / f"probe-{arch}")],
+         "-O2", "-static", "-no-pie", str(probe), "-o", str(directory / f"probe-{arch}"), "-lm"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     if link.returncode:

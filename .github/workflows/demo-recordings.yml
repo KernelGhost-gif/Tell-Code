@@ -1,0 +1,79 @@
+name: Record README section demos
+on:
+  push:
+    branches: [main]
+    paths:
+      - "README.md"
+      - "native/**"
+      - "examples/**"
+      - "docs/**"
+      - "TellC/**"
+      - "studio/**"
+      - "tell/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.txt"
+      - "demos/**"
+      - "scripts/record-demos.sh"
+      - "scripts/record-editor-demos.sh"
+      - ".github/workflows/demo-recordings.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tell-readme-section-demos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.65.2 @fontsource-variable/space-grotesk@5.3.1 lucide-static@1.88.0
+          echo "NODE_PATH=$RUNNER_TEMP/tell-demos/node_modules" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" "$RUNNER_TEMP/tell-demos/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Build, validate and render all 13 graphical demos
+        run: ./scripts/record-demos.sh
+      - name: Upload MP4 masters and GIF previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: tell-readme-demos-1440p-25fps-animated-graphics
+          path: |
+            assets/demos/*.mp4
+            assets/demos/*.gif
+          if-no-files-found: error
+          retention-days: 30
+      - name: Commit generated section videos and previews
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A assets/demos
+          if git diff --cached --quiet; then
+            echo "Demo media is already up to date."
+          else
+            git commit -m "docs: render animated graphical README section demos"
+            # Native builds leave temporary artifacts in the checkout. The
+            # media is already committed, so reset/clean those leftovers
+            # before rebasing the generated-media commit onto the newest main.
+            git reset --hard HEAD
+            git clean -fd
+            git status --short
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi

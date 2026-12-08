@@ -1,0 +1,24 @@
+let number i be 0
+let number total be 0
+while i < 1000000:
+    set total to total + i * 3 + 7
+    set i to i + 1
+end while
+say total
+
+let number j be 0
+let number state be 17
+while j < 1000000:
+    set state to state + 104729
+    if state > 500000:
+        set state to state - 499979
+    end if
+    set j to j + 1
+end while
+say state
+
+let number k be 0
+while k < 10000:
+    say "benchmark line"
+    set k to k + 1
+end while

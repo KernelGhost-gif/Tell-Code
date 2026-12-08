@@ -435,8 +435,10 @@ func (r *runtime) installBuiltins(e *env) {
 			if len(args) != 2 {
 				return nil, fail("%s expects two sets", name)
 			}
-			left, leftOK := args[0].(setValue)
-			right, rightOK := args[1].(setValue)
+			// Explicitly annotated sets are stored in shapedCollection wrappers.
+			// Set algebra operates on their underlying ordered set values.
+			left, leftOK := unwrapShapedCollection(args[0]).(setValue)
+			right, rightOK := unwrapShapedCollection(args[1]).(setValue)
 			if !leftOK || !rightOK {
 				return nil, fail("%s expects two sets", name)
 			}

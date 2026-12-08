@@ -384,7 +384,10 @@ void HashmapCodegen::copy_keys(llvm::Value* table, llvm::Value* destination, llv
         auto buckets = ir.CreateLoad(ptr, ir.CreateStructGEP(table_type, source, Buckets));
         scan_entries(buckets, capacity, [&](llvm::Value* entry, llvm::Value*) {
             auto bits = ir.CreateLoad(integer, ir.CreateStructGEP(entry_type, entry, Key));
-            auto key = key_type->isPointerTy() ? ir.CreateIntToPtr(bits, ptr) : ir.CreateZExtOrTrunc(bits, key_type);
+            llvm::Value* key;
+            if (key_type->isPointerTy()) key = ir.CreateIntToPtr(bits, ptr);
+            else if (key_type->isDoubleTy()) key = ir.CreateBitCast(bits, key_type);
+            else key = ir.CreateZExtOrTrunc(bits, key_type);
             auto target = ir.CreateLoad(ptr, cursor);
             ir.CreateStore(key, target);
             ir.CreateStore(ir.CreateGEP(key_type, target, ir.getInt64(1)), cursor);

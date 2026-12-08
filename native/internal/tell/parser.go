@@ -651,6 +651,7 @@ func bindLoopValues(target *env, names []string, value any) error {
 }
 
 func sequenceValues(value any) ([]any, bool) {
+	value = unwrapShapedCollection(value)
 	switch values := value.(type) {
 	case []any:
 		return values, true
@@ -664,6 +665,8 @@ func sequenceValues(value any) ([]any, bool) {
 }
 
 func valuesEqual(left, right any) bool {
+	left = unwrapShapedCollection(left)
+	right = unwrapShapedCollection(right)
 	if leftSet, ok := left.(setValue); ok {
 		rightSet, rightOK := right.(setValue)
 		if !rightOK || len(leftSet) != len(rightSet) {

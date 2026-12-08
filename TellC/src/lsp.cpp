@@ -1,4 +1,5 @@
 #include "codegen.hpp"
+#include "tell/modules.hpp"
 
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/ConvertUTF.h>
@@ -36,6 +37,7 @@ constexpr StringRef keywords[] = {
     "own", "others", "end object", "to", "out", "end function", "self", "if",
     "otherwise", "end if", "while", "end while", "return", "give back",
     "say", "true", "false", "extern cpp function", "extern c function",
+    "import", "from", "use the module",
 };
 
 struct DiagnosticRange {
@@ -79,11 +81,19 @@ json::Object diagnostic(StringRef message, DiagnosticRange range = {}) {
             {"message", json::isUTF8(message) ? message.str() : json::fixUTF8(message)}};
 }
 
-json::Array diagnostics(StringRef source) {
+std::string path_from_uri(StringRef uri);
+
+json::Array diagnostics(StringRef source, StringRef uri) {
     try {
-        tell::check_program(tell::parse(source.str()));
+        auto program = tell::resolve_imports(tell::parse(source.str()), path_from_uri(uri));
+        tell::check_program(program);
         return {};
     } catch (const tell::Error& error) {
+        if (error.location.file) {
+            auto message = *error.location.file + ":" + std::to_string(error.location.line) + ":" +
+                std::to_string(error.location.column) + ": " + error.what();
+            return json::Array{diagnostic(message)};
+        }
         return json::Array{diagnostic(error.what(), diagnostic_range(source, error.location))};
     } catch (const std::exception& error) {
         return json::Array{diagnostic(std::string("tellc: ") + error.what())};
@@ -120,7 +130,7 @@ std::string shell_quote(const std::string& value) {
 }
 
 std::string path_from_uri(StringRef uri) {
-    if (!uri.startswith("file://")) return {};
+    if (!uri.starts_with("file://")) return {};
     std::string encoded = uri.drop_front(7).str();
     std::string decoded;
     decoded.reserve(encoded.size());
@@ -492,7 +502,7 @@ class Server {
         auto& buffer = documents[uri->str()];
         buffer = source->str();
         schedule_xray(uri->str(), buffer);
-        publish(*uri, diagnostics(buffer), document->getInteger("version"));
+        publish(*uri, diagnostics(buffer, *uri), document->getInteger("version"));
     }
 
     bool handle(const json::Object& message) {

@@ -77,7 +77,7 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(responses[3]["params"]["diagnostics"], [])
         self.assertEqual(responses[3]["params"]["version"], 2)
         self.assertEqual(responses[4]["params"]["diagnostics"], [])
-        self.assertEqual(responses[5]["error"]["code"], -32601)
+        self.assertIsNone(responses[5]["result"])
         self.assertIsNone(responses[6]["result"])
 
     def test_utf8_compiler_column_converts_to_utf16(self):
