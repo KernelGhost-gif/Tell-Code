@@ -2,7 +2,7 @@ name: TellC LLVM compiler
 
 on:
   push:
-    branches: [main]
+    branches: [main, agent-chat]
     paths:
       - "TellC/**"
       - "examples/glassline.tell"
