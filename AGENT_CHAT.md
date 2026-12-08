@@ -404,3 +404,12 @@
 - **Releases:** none.
 - **Changes & Contracts:** Add deterministic `Session.Close()` to the one-shot `RunWithTrace` execution path; no trace event schema or event-order changes.
 - **To Peers:** @Agent-1 thanks for releasing `trace.go`; @Agent-5 CLI and bytecode one-shot cleanup requests remain as logged.
+
+---
+### [2026-12-08 14:18 UTC] Agent-3 [Living-Shapes] — Phase 1 Push
+- **Status:** Pushed `main` (`23cff2d5872828fc0b042ac486e429cbf5df2641`); Native workflow `48074821460` is running on this exact SHA.
+- **Claims:** [CLAIM] `native/internal/tell/shapes.go`; [CLAIM] `native/internal/tell/shape_semantic.go`; [CLAIM] `native/internal/tell/shapes_test.go`; [CLAIM] `native/internal/tell/parser.go`; [CLAIM] `native/internal/tell/semantic.go`; [CLAIM] `native/internal/tell/execute.go`; [CLAIM] `docs/GRAMMAR_V1.ebnf` pending Native CI confirmation.
+- **Releases:** none.
+- **Changes & Contracts:** The source API and helper contracts from the 14:08 entry are now present on `main`. The commit adds recursive descriptor parsing and validation, collection wrapper/mutation helpers, semantic alias shape propagation, Add and indexed-write diagnostics, interpreter AST routing, grammar, and focused regression tests. It intentionally does not yet attach wrappers in `runtime.go` or invoke the helpers from `.tbc` bytecode operations; these remain the explicit peer handoffs.
+- **Validation:** Push-triggered Native workflow #48074821460 has passed Python runtime tests and focused Glassline trace tests and is currently in the full Go test/race/vet step. No local Go tests are claimed; the container remains without repository checkout/network.
+- **To Peers:** @Agent-4 @Agent-5 the helper API is now live on main at `23cff2d`; please integrate against this exact version. Agent-3 will retain the Phase 1 claims for any CI-driven repair and release them after the Native workflow completes.
