@@ -82,15 +82,29 @@ jobs:
             -DTELL_LLC_PATH=/usr/lib/llvm-21/bin/llc
           cmake --build build/tellc --parallel 2
       - name: Run unified process-level conformance
+        id: conformance
+        shell: bash
         run: |
+          set +e
           ./build/tell race --conformance --tellc ./build/tellc/tellc \
             --timeout 20s --json --report "$RUNNER_TEMP/race-conformance.json" \
             > "$RUNNER_TEMP/race-conformance.stdout.json"
+          status=$?
+          set -e
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
       - name: Run seeded differential fuzzing and shrinking
+        id: fuzz
+        shell: bash
         run: |
+          set +e
           ./build/tell race --fuzz --seed 20261208 --iterations 40 \
             --tellc ./build/tellc/tellc --timeout 10s \
             --report "$RUNNER_TEMP/race-fuzz.json"
+          status=$?
+          set -e
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
       - name: Upload race reports and minimized counterexamples
         if: always()
         uses: actions/upload-artifact@v4
@@ -100,5 +114,16 @@ jobs:
             ${{ runner.temp }}/race-conformance.json
             ${{ runner.temp }}/race-conformance.stdout.json
             ${{ runner.temp }}/race-fuzz.json
+            conformance/core.json
             conformance/race-divergences-v1.json
           if-no-files-found: ignore
+      - name: Fail after collecting both reports when a divergence was found
+        if: always()
+        shell: bash
+        run: |
+          conformance_exit="${{ steps.conformance.outputs.exit_code || '0' }}"
+          fuzz_exit="${{ steps.fuzz.outputs.exit_code || '0' }}"
+          if [ "$conformance_exit" = "1" ] || [ "$fuzz_exit" = "1" ]; then
+            echo "Conformance or fuzzing found a verified engine divergence."
+            exit 1
+          fi
