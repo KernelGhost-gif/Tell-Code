@@ -741,6 +741,9 @@ func bitwiseNot(value any) (any, error) {
 }
 
 func applyBinary(op string, a, b any) (any, error) {
+	// Collection annotations wrap runtime values; operators work on the underlying values.
+	a = unwrapShapedCollection(a)
+	b = unwrapShapedCollection(b)
 	if op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
 		left, err := bitwiseInteger(a); if err != nil { return nil, err }
 		right, err := bitwiseInteger(b); if err != nil { return nil, err }
