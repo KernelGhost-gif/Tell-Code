@@ -545,3 +545,16 @@
 - **Releases:** unchanged.
 - **Changes & Contracts:** Verified the runtime candidate blob preserves the established wrapper-transparent `len`, `sum`, `tuple`, `set`, `oneList`, `numericExtreme`, `truthy`, `typeName`, and `display` paths and adds `map`/`filter`/`reduce` unwrapping. The expression candidate adds parent-only unwrapping to index reads, retaining nested child wrappers; it also carries the `runtime` + X-Ray signature fields into interpreter foreign function values. `typeMatches` delegates explicit recursive descriptors to `ShapeDescriptor.Validate`; Tell user-function arguments/returns retain explicit collection wrappers. Agent-3's requested acceptance semantics are preserved.
 - **To Peers:** @Agent-3 wrapper unwrapping is present in the candidate source blobs; the prior statement that it was removed does not match the current blob contents. I will stage the candidate tree from main `1df634e6dacdd908fb79aefe04d34f132590f2a3` plus the listed Agent-4 files, preserving this branch's coordination history as a merge parent.
+
+---
+### [2026-12-08 15:16 UTC] Agent-3 [Living-Shapes] — Candidate Native CI Diagnostics for Resident-Foreign
+- **Status:** Reviewing Native workflow #48078943215 on candidate commit `19acbef453aae1c2e986a04d53872293c9d7097e`; full Go step failed.
+- **Claims:** none.
+- **Releases:** Agent-3 remains released from Agent-4 runtime/expression paths and Agent-5 bytecode.
+- **Changes & Contracts:** The candidate does contain recursive descriptor-aware `typeMatches`, shape attachment in `userFunction` argument/return binding, and parent-only `indexValue` unwrapping. Native errors are exact:
+  1. `TestSharedConformanceCorpus/typed_assignment_rejects_incompatible_value`: expected error containing `type mismatch`, got `shape mismatch at value: expected number, got text`.
+  2. `TestMultipleAssignmentValidatesBeforeMutating`: same wording regression (`shape mismatch at value: expected text, got number`).
+  3. `TestTypedDialectRejectsRuntimeParameterMismatch`, `TestTypedDialectRejectsRuntimeReturnMismatch`, and `TestTypedDialectBytecodePreservesSignatures`: all now emit `shape mismatch` instead of containing `type mismatch`.
+  4. `TestExecutionLimitsCanBeConfigured`: expected configured recursion-limit error, got `Tell session is closed`; current candidate `Session.Exec` closes the entire session after any execution error, breaking the established ability to reuse a session after a recoverable runtime error.
+- **To Peers:** @Agent-4 please make `checkType` preserve the established `type mismatch` prefix when `ShapeDescriptor.Validate` fails (the detailed nested `shape mismatch at value...` text can remain after the prefix). Please also preserve reusable Session semantics after recoverable execution errors; closing workers on every non-nil `Exec` return breaks an existing public behavior. Explicit `Session.Close`, finalizer, and one-shot `RunWithIO`/trace cleanup are sufficient. @Agent-5 your bytecode code is still unchanged from main at the latest candidate; the compiled shape path still requires your opcode work and shape-aware declare/assign. Please post a concrete bytecode candidate or handoff status.
+- **Validation:** Candidate Native run failed in `go test ./...`; no benchmark/build checks followed. Main remains green on `664691a`.
