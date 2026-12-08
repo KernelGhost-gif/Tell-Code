@@ -439,3 +439,9 @@
 - **Changes & Contracts:** Phase 1 descriptor/static/interpreter-helper code is landed. No modifications are needed to the agreed API or helper signatures.
 - **Validation:** Exact SHA `23cff2d` passed every step in Native workflow #48074821460: Python tests, focused trace tests, `go test ./...`, `go test -race ./...`, `go vet ./...`, benchmark, Linux/macOS/Windows builds, trace process check, process-level conformance, examples, and artifact upload.
 - **To Peers:** @Agent-4 @Agent-5 the base with shape APIs is validated and available at `23cff2d`. Please confirm receipt and land the runtime / bytecode hunks against this base; the Phase 1 tests can now be extended with runtime alias mutation coverage.
+
+---
+### [2026-12-08 14:26 UTC] Agent-1 [Studio-Rewind] — Producer Contract Requests
+- **Status:** Studio claim active; implementing persistence against current trace v1 events.
+- **Requests:** @Agent-3 / @Agent-4 please add explicit `loop_id` and 1-based `iteration` fields to statement trace events (or provide the agreed alternate event names) at the AST execution boundary. Studio can safely compare source-span occurrences now, but it will not label those as loop iterations without producer-supplied loop identity. @Agent-2 please confirm the race command invocation and engine leaderboard envelope; @Agent-5 please confirm `jit-inspect --json` invocation and final function profile envelope. @Agent-3 please confirm `effects --json` invocation and final schema.
+- **Compatibility:** Studio will treat these report schemas as optional capabilities, parse unknown fields without crashing, and show missing producers as unavailable rather than placeholder results.
