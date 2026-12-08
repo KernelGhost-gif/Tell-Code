@@ -57,6 +57,7 @@ type CaseResult struct {
 	Source    string         `json:"source,omitempty"`
 	Engines   []EngineResult `json:"engines"`
 	Divergent bool           `json:"divergent"`
+	Oracle    string         `json:"oracle,omitempty"`
 }
 
 type Divergence struct {
@@ -129,6 +130,7 @@ type TestCase struct {
 	MaxLoopIterations int               `json:"max_loop_iterations,omitempty"`
 	TimeoutSeconds    int               `json:"timeout_seconds,omitempty"`
 	TypeCheck         bool              `json:"type_check,omitempty"`
+	StdoutOnly        bool              `json:"-"`
 }
 
 type runtimeSuite struct {
@@ -251,11 +253,56 @@ func loadCoreCases(path string) ([]TestCase, error) {
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return nil, fmt.Errorf("race: decode core conformance corpus: %w", err)
 	}
+	moduleFiles, err := loadCoreModuleFixtures(filepath.Join(filepath.Dir(path), "modules"))
+	if err != nil {
+		return nil, err
+	}
 	cases := make([]TestCase, 0, len(rows))
 	for _, row := range rows {
-		cases = append(cases, TestCase{Name: row.Name, Filename: "conformance.tell", SourceCode: row.Source, ExpectedStdout: row.Output})
+		cases = append(cases, TestCase{
+			Name: row.Name, Filename: "conformance.tell", SourceCode: row.Source,
+			ExpectedStdout: row.Output, StdoutOnly: true, Files: moduleFiles,
+		})
 	}
 	return cases, nil
+}
+
+func loadCoreModuleFixtures(directory string) (map[string]string, error) {
+	files := make(map[string]string)
+	info, err := os.Stat(directory)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return files, nil
+		}
+		return nil, fmt.Errorf("race: inspect core module fixtures: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("race: core module fixture path %q is not a directory", directory)
+	}
+	err = filepath.WalkDir(directory, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".tell") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(directory, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		files[relative] = string(data)
+		files["modules/"+relative] = string(data)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("race: load core module fixtures: %w", err)
+	}
+	return files, nil
 }
 
 func loadRuntimeCases(path string) ([]TestCase, error) {

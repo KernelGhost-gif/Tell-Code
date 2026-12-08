@@ -13,6 +13,7 @@ import (
 
 func runCase(options Options, test TestCase, compareExpected bool) CaseResult {
 	caseResult := CaseResult{Name: test.Name, Source: test.SourceCode, Engines: make([]EngineResult, 0, len(options.Engines))}
+	if test.StdoutOnly { caseResult.Oracle = "stdout-only" }
 	if caseResult.Source == "" {
 		caseResult.Source = test.Source
 	}
@@ -21,31 +22,41 @@ func runCase(options Options, test TestCase, compareExpected bool) CaseResult {
 		result := executeEngine(options, engine, test)
 		result.Expected = expected
 		if result.Status == StatusPass && compareExpected {
-			if result.Actual.Stdout != expected.Stdout || result.Actual.Stderr != expected.Stderr || result.Actual.ExitCode != expected.ExitCode {
+			mismatch := result.Actual.Stdout != expected.Stdout
+			if !test.StdoutOnly {
+				mismatch = mismatch || result.Actual.Stderr != expected.Stderr || result.Actual.ExitCode != expected.ExitCode
+			}
+			if mismatch {
 				result.Status = StatusDivergent
-				result.Reason = mismatchReason(expected, result.Actual)
+				if test.StdoutOnly {
+					result.Reason = "expected stdout mismatch"
+				} else {
+					result.Reason = mismatchReason(expected, result.Actual)
+				}
 			}
 		}
 		caseResult.Engines = append(caseResult.Engines, result)
 	}
-	for i := range caseResult.Engines {
-		for j := i + 1; j < len(caseResult.Engines); j++ {
-			left, right := caseResult.Engines[i], caseResult.Engines[j]
-			if comparable(left) && comparable(right) && resultsDiffer(left, right) {
-				caseResult.Divergent = true
-				if !compareExpected {
-					caseResult.Engines[i].Status = StatusDivergent
-					caseResult.Engines[j].Status = StatusDivergent
-				}
-			}
-		}
-	}
+	markPairwiseDivergences(&caseResult)
 	for _, result := range caseResult.Engines {
 		if result.Status == StatusDivergent || result.Status == StatusTimeout {
 			caseResult.Divergent = true
 		}
 	}
 	return caseResult
+}
+
+func markPairwiseDivergences(result *CaseResult) {
+	for i := range result.Engines {
+		for j := i + 1; j < len(result.Engines); j++ {
+			left, right := result.Engines[i], result.Engines[j]
+			if comparable(left) && comparable(right) && resultsDiffer(left, right) {
+				result.Divergent = true
+				result.Engines[i].Status = StatusDivergent
+				result.Engines[j].Status = StatusDivergent
+			}
+		}
+	}
 }
 
 func executeEngine(options Options, engine EngineName, test TestCase) EngineResult {
@@ -286,17 +297,10 @@ func writeFixture(root, name, content string) error {
 
 func resolveTell(explicit string) string {
 	if explicit != "" {
-		if path, err := exec.LookPath(explicit); err == nil {
-			return path
-		}
-		if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
-			abs, _ := filepath.Abs(explicit)
-			return abs
-		}
-		return ""
+		return resolveExecutable(explicit)
 	}
 	if path := os.Getenv("TELL_NATIVE_BIN"); path != "" {
-		return resolveTell(path)
+		return resolveExecutable(path)
 	}
 	if executable, err := os.Executable(); err == nil {
 		return executable
@@ -321,15 +325,23 @@ func resolveTellC(explicit string) string {
 	return ""
 }
 
+// resolveExecutable always returns an absolute executable path. Each engine
+// runs with a per-case temporary working directory, so retaining a relative
+// --tell/--tellc path would make a valid binary appear to be unavailable.
 func resolveExecutable(value string) string {
-	if path, err := exec.LookPath(value); err == nil {
+	path, err := exec.LookPath(value)
+	if err != nil {
+		info, statErr := os.Stat(value)
+		if statErr != nil || info.IsDir() {
+			return ""
+		}
+		path = value
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
 		return path
 	}
-	if info, err := os.Stat(value); err == nil && !info.IsDir() {
-		abs, _ := filepath.Abs(value)
-		return abs
-	}
-	return ""
+	return absolute
 }
 
 func resolvePath(root, path string) string {

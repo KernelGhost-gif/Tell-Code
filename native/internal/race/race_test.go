@@ -239,3 +239,107 @@ func TestCompileFailureMatchingOracleRemainsComparable(t *testing.T) {
 		t.Fatalf("matching compile diagnostic should remain comparable: %#v", got)
 	}
 }
+func TestResolveExecutableCanonicalizesRelativePath(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "tellc")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := resolveExecutable(relative)
+	if !filepath.IsAbs(got) {
+		t.Fatalf("resolveExecutable(%q) = %q, want absolute path", relative, got)
+	}
+	if filepath.Clean(got) != filepath.Clean(binary) {
+		t.Fatalf("resolveExecutable(%q) = %q, want %q", relative, got, binary)
+	}
+}
+
+func TestLegacyCoreCasesLoadModuleFixturesAndOnlyExpectStdout(t *testing.T) {
+	root := t.TempDir()
+	modules := filepath.Join(root, "modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moduleSource := "Say \"loaded\".\n"
+	if err := os.WriteFile(filepath.Join(modules, "helpers.tell"), []byte(moduleSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows := []map[string]string{{
+		"name": "module",
+		"source": `Use the module "helpers.tell" as helpers.`,
+		"output": "loaded\n",
+	}}
+	core, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corePath := filepath.Join(root, "core.json")
+	if err := os.WriteFile(corePath, core, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases, err := loadCoreCases(corePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 1 || !cases[0].StdoutOnly {
+		t.Fatalf("legacy core case should be stdout-only: %#v", cases)
+	}
+	if got := cases[0].Files["helpers.tell"]; got != moduleSource {
+		t.Fatalf("module fixture = %q, want %q", got, moduleSource)
+	}
+}
+
+func TestLegacyCoreOracleIgnoresUnspecifiedStderrAndExit(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("fixture uses POSIX sh")
+	}
+	root := t.TempDir()
+	executable := filepath.Join(root, "tell")
+	script := strings.Join([]string{
+		"#!/bin/sh",
+		"printf 'expected\\n'",
+		"printf 'diagnostic\\n' >&2",
+		"exit 70",
+		"",
+	}, "\n")
+	if err := os.WriteFile(executable, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testCase := TestCase{
+		Name: "stdout-only legacy case", Filename: "program.tell", SourceCode: "say 1",
+		ExpectedStdout: "expected\n", StdoutOnly: true,
+	}
+	options := normalizeOptions(Options{TellPath: executable, Engines: []EngineName{GoInterp}, WorkingRoot: root})
+	result := runCase(options, testCase, true)
+	if result.Engines[0].Status != StatusPass {
+		t.Fatalf("stdout-only oracle must not invent stderr/exit expectations: %#v", result.Engines[0])
+	}
+	if result.Oracle != "stdout-only" {
+		t.Fatalf("report oracle = %q, want stdout-only", result.Oracle)
+	}
+}
+
+func TestLegacyCoreOracleStillComparesProcessOutputBetweenEngines(t *testing.T) {
+	result := CaseResult{
+		Name: "legacy core", Oracle: "stdout-only",
+		Engines: []EngineResult{
+			{Name: GoInterp, Status: StatusPass, Actual: Actual{Stdout: "same\n", Stderr: "left error\n", ExitCode: 70}},
+			{Name: GoBytecode, Status: StatusPass, Actual: Actual{Stdout: "same\n", Stderr: "right error\n", ExitCode: 70}},
+		},
+	}
+	markPairwiseDivergences(&result)
+	if !result.Divergent {
+		t.Fatal("stdout-only oracle must not suppress full process comparison between engines")
+	}
+	if result.Engines[0].Status != StatusDivergent || result.Engines[1].Status != StatusDivergent {
+		t.Fatalf("pairwise process mismatch must mark both engines divergent: %#v", result.Engines)
+	}
+}
