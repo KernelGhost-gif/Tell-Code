@@ -108,7 +108,7 @@ func TestSetAlgebraAcceptsAnnotatedSets(t *testing.T) {
 		t.Fatalf("set algebra rejected annotated sets: %v", err)
 	}
 	for name, want := range map[string]int{
-		"merged": 3,
+		"merged": 4,
 		"common": 1,
 		"needs_approval": 1,
 	} {
