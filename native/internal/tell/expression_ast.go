@@ -595,10 +595,10 @@ func (r *runtime) evalMemberExpression(x memberExpression, e *env) (any, error) 
 	switch object := value.(type) {
 	case pythonModule:
 		if strings.HasPrefix(x.member, "_") || !pythonIdentifier.MatchString(x.member) { return nil, fail("invalid or private Python member %q", x.member) }
-		return pythonFunction{module:object.name, name:x.member}, nil
+		return pythonFunction{module: object.name, name: x.member, runtime: r, signature: r.foreignSignature("python", object.name, x.member)}, nil
 	case javascriptModule:
 		if strings.HasPrefix(x.member, "_") || !javaScriptIdentifier.MatchString(x.member) { return nil, fail("invalid or private JavaScript member %q", x.member) }
-		return javascriptFunction{module:object.name, name:x.member}, nil
+		return javascriptFunction{module: object.name, name: x.member, runtime: r, signature: r.foreignSignature("javascript", object.name, x.member)}, nil
 	case map[string]any:
 		member, ok := object[x.member]
 		if !ok { return nil, fail("unknown member %q", x.member) }
@@ -621,6 +621,7 @@ func (r *runtime) evalMemberExpression(x memberExpression, e *env) (any, error) 
 func (r *runtime) evalIndexExpression(x indexExpression, e *env) (any,error) {
 	value, err := r.evalExpression(x.value,e)
 	if err != nil { return nil,err }
+	value = unwrapShapedCollection(value)
 	if !x.isSlice {
 		index,err:=r.evalExpression(x.index,e)
 		if err!=nil { return nil,err }
@@ -672,6 +673,7 @@ func (r *runtime) evalIndexExpression(x indexExpression, e *env) (any,error) {
 }
 
 func indexValue(value, index any) (any, error) {
+	value = unwrapShapedCollection(value)
 	switch x := value.(type) {
 	case []any:
 		n, err := numberValue(index)

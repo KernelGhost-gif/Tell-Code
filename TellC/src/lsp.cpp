@@ -32,6 +32,8 @@ namespace {
 using llvm::StringRef;
 namespace json = llvm::json;
 
+std::mutex output_mutex;
+
 constexpr StringRef keywords[] = {
     "let", "let number", "let decimal", "let text", "let bool", "hashmap of", "object",
     "own", "others", "end object", "to", "out", "end function", "self", "if",
@@ -101,11 +103,21 @@ json::Array diagnostics(StringRef source, StringRef uri) {
 }
 
 
+struct ForeignParameterInfo {
+    std::string name;
+    std::string type;
+    bool optional = false;
+    bool has_default = false;
+};
+
 struct ForeignFunctionInfo {
     std::string name;
     std::string signature;
     std::string documentation;
     std::string snippet;
+    std::vector<ForeignParameterInfo> parameters;
+    size_t required_arguments = 0;
+    bool declared = false;
 };
 using ForeignFunctions = std::map<std::string, ForeignFunctionInfo>;
 using ForeignAliases = std::map<std::string, ForeignFunctions>;
@@ -265,6 +277,7 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
             if (!name) continue;
 
             std::vector<std::string> parameters;
+            std::vector<ForeignParameterInfo> parameter_details;
             std::string snippet = name->str() + "(";
             if (const auto* params = function->getArray("parameters")) {
                 size_t position = 0;
@@ -274,6 +287,16 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
                     const auto parameter_name = parameter->getString("name");
                     const auto type = parameter->getString("type");
                     if (!parameter_name) continue;
+
+                    ForeignParameterInfo details;
+                    details.name = parameter_name->str();
+                    details.type = type ? type->str() : "any";
+                    details.has_default = parameter->getBoolean("has_default").value_or(false);
+                    details.optional = parameter->getBoolean("optional").value_or(false);
+                    if (!details.has_default && !details.optional) {
+                        // Required arity is derived from the same metadata used by hover/completion.
+                    }
+                    parameter_details.push_back(std::move(details));
 
                     std::string description = parameter_name->str() + ": " +
                         (type ? type->str() : "any");
@@ -300,6 +323,12 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
             const auto confidence = function->getString("confidence");
             ForeignFunctionInfo info;
             info.name = name->str();
+            info.parameters = std::move(parameter_details);
+            info.required_arguments = static_cast<size_t>(std::count_if(
+                info.parameters.begin(), info.parameters.end(), [](const ForeignParameterInfo& parameter) {
+                    return !parameter.has_default && !parameter.optional;
+                }));
+            info.declared = confidence && confidence->str() == "declared";
             info.signature = info.name + "(";
             for (size_t index = 0; index < parameters.size(); ++index) {
                 if (index != 0) info.signature += ", ";
@@ -371,6 +400,246 @@ json::Object foreign_completion_item(const ForeignFunctionInfo& function) {
     };
 }
 
+
+struct ForeignCallSite {
+    std::string alias;
+    std::string function;
+    size_t start = 0;
+    size_t open = 0;
+    size_t finish = 0;
+    size_t argument_count = 0;
+    bool closed = false;
+    std::vector<size_t> commas;
+};
+
+std::string mask_non_code(StringRef source) {
+    std::string masked = source.str();
+    enum class State { Code, Single, Double, Backtick, LineComment, BlockComment };
+    State state = State::Code;
+    for (size_t i = 0; i < masked.size(); ++i) {
+        const char value = masked[i];
+        const char next = i + 1 < masked.size() ? masked[i + 1] : '\0';
+        auto blank = [&masked](size_t index) {
+            if (masked[index] != '\n' && masked[index] != '\r') masked[index] = ' ';
+        };
+        switch (state) {
+        case State::Code:
+            if (value == '\'') state = State::Single;
+            else if (value == '"') state = State::Double;
+            else if (value == '`') state = State::Backtick;
+            else if (value == '#' ) {
+                state = State::LineComment;
+                blank(i);
+            } else if (value == '/' && next == '/') {
+                state = State::LineComment;
+                blank(i);
+                blank(++i);
+            } else if (value == '/' && next == '*') {
+                state = State::BlockComment;
+                blank(i);
+                blank(++i);
+            }
+            break;
+        case State::Single:
+        case State::Double:
+        case State::Backtick: {
+            const char delimiter = state == State::Single ? '\'' :
+                (state == State::Double ? '"' : '`');
+            if (value == '\\') {
+                blank(i);
+                if (i + 1 < masked.size()) blank(++i);
+            } else if (value == delimiter) {
+                state = State::Code;
+            } else {
+                blank(i);
+            }
+            break;
+        }
+        case State::LineComment:
+            if (value == '\n') state = State::Code;
+            else blank(i);
+            break;
+        case State::BlockComment:
+            if (value == '*' && next == '/') {
+                blank(i);
+                blank(++i);
+                state = State::Code;
+            } else {
+                blank(i);
+            }
+            break;
+        }
+    }
+    return masked;
+}
+
+bool has_non_space(StringRef value) {
+    for (unsigned char character : value) {
+        if (!std::isspace(character)) return true;
+    }
+    return false;
+}
+
+std::vector<ForeignCallSite> foreign_call_sites(StringRef source) {
+    const std::string masked = mask_non_code(source);
+    static const std::regex call_pattern(
+        R"(([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*\()");
+    std::vector<ForeignCallSite> calls;
+    for (std::sregex_iterator it(masked.begin(), masked.end(), call_pattern), end; it != end; ++it) {
+        ForeignCallSite call;
+        call.alias = (*it)[1].str();
+        call.function = (*it)[2].str();
+        call.start = static_cast<size_t>(it->position());
+        call.open = call.start + static_cast<size_t>(it->length()) - 1;
+        size_t segment_start = call.open + 1;
+        int parentheses = 0;
+        int brackets = 0;
+        int braces = 0;
+        for (size_t index = segment_start; index < masked.size(); ++index) {
+            const char value = masked[index];
+            if (value == '(') {
+                ++parentheses;
+            } else if (value == ')') {
+                if (parentheses == 0 && brackets == 0 && braces == 0) {
+                    if (has_non_space(StringRef(masked).slice(segment_start, index))) {
+                        ++call.argument_count;
+                    }
+                    call.closed = true;
+                    call.finish = index + 1;
+                    break;
+                }
+                if (parentheses > 0) --parentheses;
+            } else if (value == '[') {
+                ++brackets;
+            } else if (value == ']' && brackets > 0) {
+                --brackets;
+            } else if (value == '{') {
+                ++braces;
+            } else if (value == '}' && braces > 0) {
+                --braces;
+            } else if (value == ',' && parentheses == 0 && brackets == 0 && braces == 0) {
+                if (has_non_space(StringRef(masked).slice(segment_start, index))) {
+                    ++call.argument_count;
+                }
+                call.commas.push_back(index);
+                segment_start = index + 1;
+            }
+        }
+        if (!call.closed) {
+            if (has_non_space(StringRef(masked).drop_front(segment_start))) {
+                ++call.argument_count;
+            }
+            call.finish = masked.size();
+        }
+        calls.push_back(std::move(call));
+    }
+    return calls;
+}
+
+std::pair<int64_t, int64_t> position_for_offset(StringRef source, size_t offset) {
+    int64_t line = 0;
+    int64_t character = 0;
+    const size_t limit = std::min(offset, source.size());
+    for (size_t index = 0; index < limit;) {
+        const unsigned char value = static_cast<unsigned char>(source[index]);
+        if (value == '\n') {
+            ++line;
+            character = 0;
+            ++index;
+            continue;
+        }
+        const unsigned bytes = llvm::getNumBytesForUTF8(value);
+        const size_t width = bytes == 0 ? 1 : bytes;
+        character += width == 4 ? 2 : 1;
+        index += width;
+    }
+    return {line, character};
+}
+
+size_t byte_offset_at_position(StringRef source, int64_t requested_line, int64_t requested_character) {
+    if (requested_line < 0 || requested_character < 0) return 0;
+    size_t start = 0;
+    for (int64_t line = 0; line < requested_line; ++line) {
+        const size_t next = source.find('\n', start);
+        if (next == StringRef::npos) return source.size();
+        start = next + 1;
+    }
+    const size_t newline = source.find('\n', start);
+    const size_t end = newline == StringRef::npos ? source.size() : newline;
+    int64_t character = 0;
+    size_t index = start;
+    while (index < end && character < requested_character) {
+        const unsigned char value = static_cast<unsigned char>(source[index]);
+        const unsigned bytes = llvm::getNumBytesForUTF8(value);
+        const size_t width = bytes == 0 ? 1 : bytes;
+        const int64_t units = width == 4 ? 2 : 1;
+        if (character + units > requested_character) break;
+        character += units;
+        index += width;
+    }
+    return index;
+}
+
+json::Object offset_range(StringRef source, size_t start, size_t end) {
+    const auto first = position_for_offset(source, start);
+    const auto last = position_for_offset(source, end);
+    return json::Object{
+        {"start", json::Object{{"line", first.first}, {"character", first.second}}},
+        {"end", json::Object{{"line", last.first}, {"character", last.second}}},
+    };
+}
+
+json::Array foreign_arity_diagnostics(StringRef source, const ForeignAliases& aliases) {
+    json::Array result;
+    for (const auto& call : foreign_call_sites(source)) {
+        if (!call.closed) continue;
+        const auto imported = aliases.find(call.alias);
+        if (imported == aliases.end()) continue;
+        const auto function = imported->second.find(call.function);
+        if (function == imported->second.end() || !function->second.declared) continue;
+        const auto& info = function->second;
+        const size_t maximum = info.parameters.size();
+        const size_t actual = call.argument_count;
+        if (actual >= info.required_arguments && actual <= maximum) continue;
+
+        std::string expected;
+        if (info.required_arguments == maximum) {
+            expected = std::to_string(maximum);
+        } else {
+            expected = std::to_string(info.required_arguments) + " to " + std::to_string(maximum);
+        }
+        std::string message = call.alias + "." + call.function + " expects " + expected +
+            " argument(s), got " + std::to_string(actual);
+        result.push_back(json::Object{
+            {"range", offset_range(source, call.start, call.open)},
+            {"severity", 2},
+            {"source", "tell-xray"},
+            {"message", message},
+        });
+    }
+    return result;
+}
+
+std::optional<std::pair<ForeignCallSite, size_t>> active_foreign_call(
+    StringRef source, size_t cursor, const ForeignAliases& aliases) {
+    std::optional<std::pair<ForeignCallSite, size_t>> active;
+    for (auto call : foreign_call_sites(source)) {
+        if (cursor <= call.open || cursor > call.finish) continue;
+        const auto imported = aliases.find(call.alias);
+        if (imported == aliases.end() || imported->second.find(call.function) == imported->second.end()) {
+            continue;
+        }
+        size_t parameter = 0;
+        for (size_t comma : call.commas) {
+            if (comma < cursor) ++parameter;
+        }
+        if (!active || call.open > active->first.open) {
+            active = std::make_pair(std::move(call), parameter);
+        }
+    }
+    return active;
+}
+
 class Server {
     std::map<std::string, std::string> documents;
     bool shutdown_requested = false;
@@ -437,11 +706,26 @@ class Server {
             ForeignAliases inspected = inspect_foreign_imports(uri, source);
             lock.lock();
             const auto latest = xray_latest_source.find(uri);
-            if (latest != xray_latest_source.end() && latest->second == source) {
-                xray_results[uri] = std::move(inspected);
+            const bool is_latest = latest != xray_latest_source.end() && latest->second == source;
+            if (is_latest) {
+                xray_results[uri] = inspected;
             }
             xray_working.erase(uri);
             xray_condition.notify_all();
+
+            if (is_latest) {
+                lock.unlock();
+                json::Array published = diagnostics(source, uri);
+                json::Array warnings = foreign_arity_diagnostics(source, inspected);
+                for (auto& warning : warnings) published.push_back(std::move(warning));
+                lock.lock();
+                const auto current = xray_latest_source.find(uri);
+                if (current != xray_latest_source.end() && current->second == source) {
+                    lock.unlock();
+                    publish(uri, std::move(published));
+                    lock.lock();
+                }
+            }
         }
     }
 
@@ -461,6 +745,7 @@ class Server {
     }
 
     static void send(json::Object message) {
+        std::lock_guard<std::mutex> guard(output_mutex);
         std::string body;
         llvm::raw_string_ostream(body) << json::Value(std::move(message));
         std::cout << "Content-Length: " << body.size() << "\r\n\r\n" << body << std::flush;
@@ -518,6 +803,8 @@ class Server {
                                      {"textDocumentSync", json::Object{{"openClose", true}, {"change", 1}}},
                                      {"completionProvider", json::Object{}},
                                      {"hoverProvider", true},
+                                     {"signatureHelpProvider", json::Object{
+                                         {"triggerCharacters", json::Array{"(", ","}}}},
                                  }},
                 {"serverInfo", json::Object{{"name", "tell-lsp"}, {"version", "0.1.0"}}},
             };
@@ -552,6 +839,46 @@ class Server {
                 }
             }
             result = std::move(items);
+        } else if (*method == "textDocument/signatureHelp") {
+            const auto* params = message.getObject("params");
+            const auto* document = params ? params->getObject("textDocument") : nullptr;
+            const auto* position = params ? params->getObject("position") : nullptr;
+            const auto uri = document ? document->getString("uri") : std::nullopt;
+            const auto line_number = position ? position->getInteger("line") : std::nullopt;
+            const auto character = position ? position->getInteger("character") : std::nullopt;
+            if (uri && line_number && character) {
+                const auto source = documents.find(uri->str());
+                if (source != documents.end()) {
+                    const ForeignAliases aliases = foreign_functions(uri->str());
+                    const size_t cursor = byte_offset_at_position(source->second, *line_number, *character);
+                    const auto call = active_foreign_call(source->second, cursor, aliases);
+                    if (call) {
+                        const auto imported = aliases.find(call->first.alias);
+                        const auto function = imported->second.find(call->first.function);
+                        const auto& info = function->second;
+                        json::Array parameters;
+                        for (const auto& parameter : info.parameters) {
+                            std::string label = parameter.name + ": " + parameter.type;
+                            if (parameter.has_default) label += " (optional)";
+                            else if (parameter.optional) label += " (optional)";
+                            parameters.push_back(json::Object{{"label", label}});
+                        }
+                        json::Object signature{{"label", info.signature}, {"parameters", std::move(parameters)}};
+                        if (!info.documentation.empty()) {
+                            signature["documentation"] = json::Object{
+                                {"kind", "markdown"}, {"value", info.documentation}};
+                        }
+                        json::Array signatures;
+                        signatures.push_back(std::move(signature));
+                        json::Object help{{"signatures", std::move(signatures)}, {"activeSignature", 0}};
+                        if (!info.parameters.empty()) {
+                            help["activeParameter"] = static_cast<int64_t>(
+                                std::min(call->second, info.parameters.size() - 1));
+                        }
+                        result = std::move(help);
+                    }
+                }
+            }
         } else if (*method == "textDocument/hover") {
             const auto* params = message.getObject("params");
             const auto* document = params ? params->getObject("textDocument") : nullptr;
