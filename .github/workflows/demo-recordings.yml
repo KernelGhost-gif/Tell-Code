@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y ffmpeg
       - name: Install Playwright and Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.65.2
+          npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.65.2 @fontsource-variable/space-grotesk@5.3.1 lucide-static@1.88.0
           echo "NODE_PATH=$RUNNER_TEMP/tell-demos/node_modules" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" "$RUNNER_TEMP/tell-demos/node_modules/.bin/playwright" install --with-deps chromium
