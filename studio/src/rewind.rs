@@ -254,8 +254,37 @@ fn event_value(event: &TraceEvent) -> String {
         .unwrap_or_default()
 }
 
-/// Match by source text and dynamic occurrence. Explicit runtime loop coordinates
-/// are included whenever the producer supplies them.
+fn short_text(value: &str, max_chars: usize) -> String {
+    let mut shortened: String = value.chars().take(max_chars).collect();
+    if value.chars().count() > max_chars { shortened.push('…'); }
+    shortened
+}
+
+fn binding_summary(event: &TraceEvent) -> String {
+    let values = event.bindings.iter().take(3)
+        .map(|binding| format!("{}={}", binding.name, short_text(&binding.value, 28)))
+        .collect::<Vec<_>>();
+    if values.is_empty() { "no bindings".into() } else { values.join(", ") }
+}
+
+fn statement_detail(status: &str, event: &TraceEvent, previous: Option<&TraceEvent>) -> String {
+    let line = event.line.map(|line| format!("L{line}")).unwrap_or_else(|| "L?".into());
+    let kind = event.kind.as_deref().unwrap_or("statement");
+    let source = short_text(event.source.as_deref().unwrap_or(""), 54);
+    let mut detail = format!("{status} {line} {kind}: {source}");
+    if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
+        detail.push_str(&format!(" · loop {loop_id} iteration {iteration}"));
+    }
+    if let Some(before) = previous {
+        detail.push_str(&format!(" · [{} → {}]", binding_summary(before), binding_summary(event)));
+    } else if status == "added" {
+        detail.push_str(&format!(" · [{}]", binding_summary(event)));
+    }
+    detail
+}
+
+/// Compare statement source occurrences across runs. Explicit runtime loop coordinates
+/// are shown when supplied; legacy traces are never relabelled as loop iterations.
 pub fn compare_runs(previous: &RunRecord, current: &RunRecord) -> String {
     let before = statement_map(&previous.events);
     let after = statement_map(&current.events);
@@ -263,18 +292,37 @@ pub fn compare_runs(previous: &RunRecord, current: &RunRecord) -> String {
     let mut removed = 0usize;
     let mut changed = 0usize;
     let mut unchanged = 0usize;
+    let mut details = Vec::new();
+
     for (key, event) in &after {
         match before.get(key) {
-            None => added += 1,
+            None => {
+                added += 1;
+                details.push(statement_detail("added", event, None));
+            }
             Some(old) if event_value(old) == event_value(event) => unchanged += 1,
-            Some(_) => changed += 1,
+            Some(old) => {
+                changed += 1;
+                details.push(statement_detail("changed", event, Some(old)));
+            }
         }
     }
-    for key in before.keys() {
-        if !after.contains_key(key) { removed += 1; }
+    for (key, event) in &before {
+        if !after.contains_key(key) {
+            removed += 1;
+            details.push(statement_detail("removed", event, None));
+        }
     }
+
     let output = if previous.stdout == current.stdout { "stdout same" } else { "stdout changed" };
-    format!("Δ statements: {changed} changed · {added} added · {removed} removed · {unchanged} same · {output}")
+    let mut summary = format!(
+        "Δ statements: {changed} changed · {added} added · {removed} removed · {unchanged} same · {output}"
+    );
+    if !details.is_empty() {
+        summary.push_str(" · ");
+        summary.push_str(&details.into_iter().take(4).collect::<Vec<_>>().join(" | "));
+    }
+    summary
 }
 
 #[cfg(test)]
@@ -318,9 +366,34 @@ mod tests {
     #[test]
     fn comparison_counts_new_statement_occurrences() {
         let before = run("Set total to 1.", "1");
-        let mut after = run("Set total to 1.\nAsk total.", "1");
+        let mut after = run("Set total to 1.", "1");
+        after.source.push_str("\nAsk total.");
+        after.source_hash = source_hash(&after.source);
         after.events.push(statement("Ask total.", "1", 2));
         let delta = compare_runs(&before, &after);
         assert!(delta.contains("1 added"), "{delta}");
+        assert!(delta.contains("added L1 assignment: Ask total."), "{delta}");
+    }
+
+    #[test]
+    fn comparison_reports_explicit_loop_iteration_and_binding_delta() {
+        let mut before = run("Set total to item.", "10");
+        let mut after = run("Set total to item.", "11");
+        let first = statement("Set total to item.", "10", 1);
+        let second_before = statement("Set total to item.", "20", 2);
+        let first_after = statement("Set total to item.", "10", 1);
+        let second_after = statement("Set total to item.", "21", 2);
+        before.events = vec![with_loop(first, 7, 1), with_loop(second_before, 7, 2)];
+        after.events = vec![with_loop(first_after, 7, 1), with_loop(second_after, 7, 2)];
+        let delta = compare_runs(&before, &after);
+        assert!(delta.contains("1 changed"), "{delta}");
+        assert!(delta.contains("loop 7 iteration 2"), "{delta}");
+        assert!(delta.contains("total=20 → total=21"), "{delta}");
+    }
+
+    fn with_loop(mut event: TraceEvent, loop_id: u64, iteration: u64) -> TraceEvent {
+        event.loop_id = Some(loop_id);
+        event.iteration = Some(iteration);
+        event
     }
 }
