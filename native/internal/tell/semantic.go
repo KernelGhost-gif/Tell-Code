@@ -5,6 +5,7 @@ import "strings"
 type semanticBinding struct {
 	annotation string
 	inferred   string
+	shape      *ShapeDescriptor
 }
 
 type semanticSignature struct {
@@ -117,7 +118,7 @@ func (a *semanticAnalyzer) statements(nodes []node, bindings map[string]semantic
 						if err := a.checkAnnotation(parameter, typeName, "any"); err != nil {
 							return a.at(member, err)
 						}
-						local[parameter] = semanticBinding{annotation: typeName}
+						local[parameter] = semanticBindingForType(typeName)
 					}
 				}
 				previousReturn := a.currentReturn
@@ -142,7 +143,7 @@ func (a *semanticAnalyzer) statements(nodes []node, bindings map[string]semantic
 					if err := a.checkAnnotation(parameter, typeName, "any"); err != nil {
 						return a.at(statement, err)
 					}
-					local[parameter] = semanticBinding{annotation: typeName}
+					local[parameter] = semanticBindingForType(typeName)
 				}
 			}
 			previousReturn := a.currentReturn
@@ -245,6 +246,14 @@ func (a *semanticAnalyzer) statement(statement node, bindings map[string]semanti
 		fact := semanticBinding{inferred: inferred}
 		if simple.annotation != "" {
 			fact.annotation = strings.TrimSpace(simple.annotation)
+			if shape, shapeErr := ParseShapeDescriptor(simple.annotation); shapeErr == nil && shape.isCollection() {
+				if err := a.checkExpressionShape(simple.expression, shape, bindings); err != nil {
+					return a.at(statement, err)
+				}
+				fact.shape = shapePointer(shape)
+			}
+		} else {
+			fact.shape = attachedCollectionShape(simple.expression, bindings)
 		}
 		bindings[name] = fact
 	case "set":
@@ -261,9 +270,45 @@ func (a *semanticAnalyzer) statement(statement node, bindings map[string]semanti
 				if err := a.checkAnnotation(name, fact.annotation, inferred); err != nil {
 					return a.at(statement, err)
 				}
+				if shape, shapeErr := ParseShapeDescriptor(fact.annotation); shapeErr == nil && shape.isCollection() {
+					if err := a.checkExpressionShape(simple.expression, shape, bindings); err != nil {
+						return a.at(statement, err)
+					}
+					fact.shape = shapePointer(shape)
+				}
 			} else {
 				fact.inferred = inferred
+				fact.shape = attachedCollectionShape(simple.expression, bindings)
 				bindings[name] = fact
+			}
+		}
+	case "add":
+		if _, err := inferExpression(simple.expression); err != nil { return a.at(statement, err) }
+		if len(simple.names) > 0 {
+			if binding, exists := bindings[simple.names[0]]; exists && binding.shape != nil &&
+				(binding.shape.Kind == ShapeList || binding.shape.Kind == ShapeSet) {
+				if err := a.checkExpressionShape(simple.expression, shapeChild(binding.shape.Element), bindings); err != nil {
+					return a.at(statement, err)
+				}
+			}
+		}
+	case "set_index":
+		if _, err := inferExpression(simple.expression); err != nil { return a.at(statement, err) }
+		if simple.hasTarget {
+			if _, err := inferExpression(simple.target); err != nil { return a.at(statement, err) }
+		}
+		if target, ok := simple.target.(indexExpression); ok {
+			if name, isName := target.value.(nameExpression); isName {
+				if binding, exists := bindings[name.name]; exists && binding.shape != nil {
+					switch binding.shape.Kind {
+					case ShapeList:
+						if err := a.checkExpressionShape(target.index, ShapeDescriptor{Kind: ShapeNumber}, bindings); err != nil { return a.at(statement, err) }
+						if err := a.checkExpressionShape(simple.expression, shapeChild(binding.shape.Element), bindings); err != nil { return a.at(statement, err) }
+					case ShapeDictionary:
+						if err := a.checkExpressionShape(target.index, shapeChild(binding.shape.Key), bindings); err != nil { return a.at(statement, err) }
+						if err := a.checkExpressionShape(simple.expression, shapeChild(binding.shape.Value), bindings); err != nil { return a.at(statement, err) }
+					}
+				}
 			}
 		}
 	default:
@@ -290,29 +335,27 @@ func (a *semanticAnalyzer) at(statement node, err error) error {
 
 func (a *semanticAnalyzer) checkAnnotation(name, annotation, inferred string) error {
 	typeName := strings.TrimSpace(annotation)
-	normalized := strings.ToLower(typeName)
-	if !semanticBuiltinTypes[normalized] {
-		if _, exists := a.classes[typeName]; !exists {
-			return fail("unknown type annotation %q", typeName)
+	shape, shapeErr := ParseShapeDescriptor(typeName)
+	if shapeErr == nil {
+		if inferred == "" || inferred == "any" || shape.Kind == ShapeAny { return nil }
+		if normalizeSemanticType(inferred) != string(shape.Kind) {
+			return fail("type mismatch for %q: annotation is %s, but the expression has the type %s", name, typeName, inferred)
 		}
-	}
-	if inferred == "" || inferred == "any" || normalized == "any" {
 		return nil
 	}
-	normalized = normalizeSemanticType(normalized)
-	if !strings.HasPrefix(inferred, "class:") {
-		inferred = normalizeSemanticType(inferred)
+	normalized := strings.ToLower(typeName)
+	if !semanticBuiltinTypes[normalized] {
+		if _, exists := a.classes[typeName]; !exists { return fail("unknown type annotation %q", typeName) }
 	}
+	if inferred == "" || inferred == "any" || normalized == "any" { return nil }
+	normalized = normalizeSemanticType(normalized)
+	if !strings.HasPrefix(inferred, "class:") { inferred = normalizeSemanticType(inferred) }
 	if strings.HasPrefix(inferred, "class:") {
 		actual := strings.TrimPrefix(inferred, "class:")
-		if _, expectedIsClass := a.classes[typeName]; expectedIsClass && a.isSubtype(actual, typeName) {
-			return nil
-		}
+		if _, expectedIsClass := a.classes[typeName]; expectedIsClass && a.isSubtype(actual, typeName) { return nil }
 		return fail("type mismatch for %q: annotation is %s, but the expression has the type %s", name, typeName, actual)
 	}
-	if inferred != normalized {
-		return fail("type mismatch for %q: annotation is %s, but the expression has the type %s", name, typeName, inferred)
-	}
+	if inferred != normalized { return fail("type mismatch for %q: annotation is %s, but the expression has the type %s", name, typeName, inferred) }
 	return nil
 }
 
@@ -358,6 +401,9 @@ func (a *semanticAnalyzer) infer(expr expression, bindings map[string]semanticBi
 			if binding.annotation != "" {
 				if _, class := a.classes[binding.annotation]; class {
 					return "class:" + binding.annotation, nil
+				}
+				if shape, err := ParseShapeDescriptor(binding.annotation); err == nil {
+					return string(shape.Kind), nil
 				}
 				return strings.ToLower(binding.annotation), nil
 			}
@@ -573,12 +619,12 @@ func mergeSemanticBindings(destination, left, right map[string]semanticBinding) 
 	for name := range destination {
 		leftBinding, leftOK := left[name]
 		rightBinding, rightOK := right[name]
-		if !leftOK || !rightOK || leftBinding != rightBinding {
+		if !leftOK || !rightOK || !semanticBindingEqual(leftBinding, rightBinding) {
 			delete(destination, name)
 		}
 	}
 	for name, leftBinding := range left {
-		if rightBinding, ok := right[name]; ok && leftBinding == rightBinding {
+		if rightBinding, ok := right[name]; ok && semanticBindingEqual(leftBinding, rightBinding) {
 			destination[name] = leftBinding
 		}
 	}

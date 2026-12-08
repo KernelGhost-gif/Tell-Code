@@ -37,8 +37,13 @@ The logical words and, or, and not are operators. The word in and phrase is in a
                         | expression-statement ;
 
     declaration         = "Let", [ "constant" ], binding-list,
-                          [ "as", type-name ], "be", expression, "." ;
+                          [ "as", type-shape ], "be", expression, "." ;
     binding-list        = identifier, { ",", identifier } ;
+    type-shape          = "any" | "number" | "decimal" | "text"
+                        | "boolean" | "bool" | "nothing" | "void" | "tuple"
+                        | "list", [ "of", type-shape ]
+                        | "set", [ "of", type-shape ]
+                        | "dictionary", [ "of", type-shape, "to", type-shape ] ;
     assignment          = "Set", assignment-target, "to", expression, "." ;
     assignment-target   = identifier
                         | identifier, { ",", identifier }
@@ -152,8 +157,9 @@ Expressions are parsed by a deterministic Pratt parser. The binding powers below
 4. The scalar number type is IEEE-754 binary64. Boolean and valid numeric text values are coercible to numbers by numeric operators; invalid numeric text is a runtime type error. Text addition concatenates when its left operand is text.
 5. Logical operators short-circuit and return boolean values.
 6. Accessing a member or index on nothing is a runtime error. Missing variables are name errors.
-7. The default active Tell call depth is 64; the default maximum iteration count per loop is 1,000,000.
-8. Source lines and columns are 1-based; byte offsets are zero-based; columns count Unicode code points. The conformance diagnostics contract defines exact rendering and exit status.
+7. A declared list, set, or dictionary shape is a recursive structural contract attached to the mutable collection value. Aliases preserve the contract, and each indexed write or insertion validates before mutating the shared collection. An omitted child shape is any.
+8. The default active Tell call depth is 64; the default maximum iteration count per loop is 1,000,000.
+9. Source lines and columns are 1-based; byte offsets are zero-based; columns count Unicode code points. The conformance diagnostics contract defines exact rendering and exit status.
 
 ## Compatibility note
 

@@ -1,0 +1,35 @@
+package tell
+import("bytes";"strings";"testing")
+func TestLivingShapeDescriptorsValidateRecursiveValues(t *testing.T){
+ shape,err:=ParseShapeDescriptor("list of list of text");if err!=nil{t.Fatal(err)};if shape.String()!="list of list of text"{t.Fatal(shape.String())}
+ if err:=shape.Validate([]any{[]any{"a","b"}});err!=nil{t.Fatal(err)};if err:=shape.Validate([]any{[]any{"a",float64(2)}});err==nil{t.Fatal("invalid nested value accepted")}
+ dictionary,err:=ParseShapeDescriptor("dictionary of text to number");if err!=nil{t.Fatal(err)};if err:=dictionary.Validate(map[string]any{"Ada":float64(10)});err!=nil{t.Fatal(err)};if err:=dictionary.Validate(map[string]any{"Ada":"ten"});err==nil{t.Fatal("bad dictionary value accepted")}
+}
+func TestLivingShapeMutationContractsFollowAliases(t *testing.T){
+ shape,_:=ParseShapeDescriptor("list of number");scores,err:=shapeCollectionValue([]any{float64(10),float64(20)},shape);if err!=nil{t.Fatal(err)};backup:=scores
+ if _,err:=collectionAdd(backup,"wrong");err==nil{t.Fatal("Add through alias accepted text")};if err:=collectionSetIndex(scores,float64(0),"wrong");err==nil{t.Fatal("index write accepted text")}
+ updated,err:=collectionAdd(backup,float64(30));if err!=nil{t.Fatal(err)};if updated!=scores{t.Fatal("shared collection identity changed")}
+ values:=unwrapShapedCollection(scores).([]any);if len(values)!=3||values[2]!=float64(30){t.Fatalf("unexpected values %#v",values)}
+}
+func TestNestedLivingShapeAttachesContractToChildValue(t *testing.T){
+ shape,_:=ParseShapeDescriptor("list of list of text");matrix,err:=shapeCollectionValue([]any{[]any{"hello"}},shape);if err!=nil{t.Fatal(err)};row:=unwrapShapedCollection(matrix).([]any)[0]
+ if _,ok:=row.(*shapedCollection);!ok{t.Fatalf("nested collection unwrapped: %#v",row)};if _,err:=collectionAdd(row,float64(7));err==nil{t.Fatal("nested alias accepted number")};if _,err:=collectionAdd(row,"world");err!=nil{t.Fatal(err)}
+}
+func TestLivingDictionaryIndexWriteEnforcesValueShape(t *testing.T){
+ shape,_:=ParseShapeDescriptor("dictionary of text to number");value,err:=shapeCollectionValue(map[string]any{"Ada":float64(10)},shape);if err!=nil{t.Fatal(err)}
+ if err:=collectionSetIndex(value,"Grace","bad");err==nil{t.Fatal("dictionary accepted invalid value")};if err:=collectionSetIndex(value,"Grace",float64(20));err!=nil{t.Fatal(err)}
+}
+func TestAnalyzeLivingShapeStaticMutationChecksTrackAliases(t *testing.T){
+ cases:=[]struct{name,source string}{
+ {"Add alias","Let scores as list of number be [10, 20].\nLet backup be scores.\nAdd \"wrong\" to backup."},
+ {"indexed alias","Let scores as list of number be [10, 20].\nLet backup be scores.\nSet scores[0] to \"wrong\"."},
+ {"nested alias","Let matrix as list of list of text be [[\"hello\"]].\nLet row be matrix[0].\nAdd 12 to row."},
+ {"dictionary value","Let grades as dictionary of text to number be {\"Ada\": 100}.\nSet grades[\"Grace\"] to \"bad\"."},
+ }
+ for _,test:=range cases{t.Run(test.name,func(t *testing.T){err:=Analyze(test.source,"living-shapes.tell");if err==nil||!strings.Contains(err.Error(),"type mismatch"){t.Fatalf("expected static mismatch, got %v",err)}})}
+}
+func TestLivingShapesKeepUntypedCollectionsDynamic(t *testing.T){
+ source:="Let loose be [10].\nLet backup be loose.\nAdd \"dynamic\" to backup.\nSay loose."
+ if err:=Analyze(source,"untyped.tell");err!=nil{t.Fatal(err)};var output bytes.Buffer
+ if err:=RunWithIO(source,"untyped.tell",strings.NewReader(""),&output);err!=nil{t.Fatal(err)};if output.String()!="[10]\n"{t.Fatalf("untyped behavior changed: %q",output.String())}
+}
