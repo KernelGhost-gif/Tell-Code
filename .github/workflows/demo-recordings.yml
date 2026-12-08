@@ -37,24 +37,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install desktop, browser and media tools
+      - name: Install media tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg xvfb xdotool openbox wmctrl dbus-x11 wget
-          wget -q https://update.code.visualstudio.com/latest/linux-deb-x64/stable -O "$RUNNER_TEMP/vscode.deb"
-          sudo apt-get install -y "$RUNNER_TEMP/vscode.deb"
+          sudo apt-get install -y ffmpeg
       - name: Install Playwright and Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/tell-demos" playwright@1.65.2
           echo "NODE_PATH=$RUNNER_TEMP/tell-demos/node_modules" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" "$RUNNER_TEMP/tell-demos/node_modules/.bin/playwright" install chromium
-      - name: Build, validate and record all 13 mixed-mode demos
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" "$RUNNER_TEMP/tell-demos/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Build, validate and render all 13 graphical demos
         run: ./scripts/record-demos.sh
       - name: Upload MP4 masters and GIF previews
         uses: actions/upload-artifact@v4
         with:
-          name: tell-readme-demos-1440p-25fps-mixed
+          name: tell-readme-demos-1440p-25fps-animated-graphics
           path: |
             assets/demos/*.mp4
             assets/demos/*.gif
@@ -68,7 +66,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Demo media is already up to date."
           else
-            git commit -m "docs: record real editor and browser section demos"
+            git commit -m "docs: render animated graphical README section demos"
             # Native builds leave temporary artifacts in the checkout. The
             # media is already committed, so reset/clean those leftovers
             # before rebasing the generated-media commit onto the newest main.
