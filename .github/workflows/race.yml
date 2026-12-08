@@ -68,6 +68,7 @@ jobs:
           sudo ./llvm.sh 21
           sudo apt-get update
           sudo apt-get install -y llvm-21-dev clang-21 ninja-build
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
       - name: Build TellC with ORC enabled
         run: |
           cmake -S TellC -B build/tellc -G Ninja \

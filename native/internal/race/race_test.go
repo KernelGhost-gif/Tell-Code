@@ -222,3 +222,20 @@ exit 2
 		t.Fatalf("extended export missing: %v", err)
 	}
 }
+func TestCompileSubsetRejectionIsIncompatibleForRuntimeFailuresToo(t *testing.T) {
+	expected := Expected{Stderr: "[RuntimeError] unsupported by this backend\n", ExitCode: 70}
+	compiled := processResult{actual: Actual{Stderr: "backend does not support dynamic closures\n", ExitCode: 1}}
+	got := classifyCompileFailure(compiled, expected)
+	if !got.incompat || got.reason == "" {
+		t.Fatalf("backend subset rejection was not classified as incompatible: %#v", got)
+	}
+}
+
+func TestCompileFailureMatchingOracleRemainsComparable(t *testing.T) {
+	expected := Expected{Stderr: "[SyntaxError] bad token\n", ExitCode: 64}
+	compiled := processResult{actual: Actual{Stderr: expected.Stderr, ExitCode: expected.ExitCode}}
+	got := classifyCompileFailure(compiled, expected)
+	if got.incompat {
+		t.Fatalf("matching compile diagnostic should remain comparable: %#v", got)
+	}
+}

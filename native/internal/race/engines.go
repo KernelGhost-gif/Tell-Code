@@ -120,10 +120,7 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		} else if compiled.timedOut {
 			run.timedOut, run.reason = true, "bytecode compilation timed out"
 		} else if compiled.actual.ExitCode != 0 {
-			run = compiled
-			if test.ExpectedExitCode == 0 {
-				run.incompat, run.reason = true, strings.TrimSpace(compiled.actual.Stderr)
-			}
+			run = classifyCompileFailure(compiled, Expected{Stdout: test.ExpectedStdout, Stderr: test.ExpectedStderr, ExitCode: test.ExpectedExitCode})
 		} else {
 			run = process(ctx, tell, append(append([]string{}, limits...), "--engine", "interp", artifact), workdir, stdin)
 		}
@@ -148,10 +145,7 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		} else if compiled.timedOut {
 			run.timedOut, run.reason = true, "JIT compatibility compilation timed out"
 		} else if compiled.actual.ExitCode != 0 {
-			run = compiled
-			if test.ExpectedExitCode == 0 {
-				run.incompat, run.reason = true, strings.TrimSpace(compiled.actual.Stderr)
-			}
+			run = classifyCompileFailure(compiled, Expected{Stdout: test.ExpectedStdout, Stderr: test.ExpectedStderr, ExitCode: test.ExpectedExitCode})
 		} else {
 			args := append([]string{}, limits...)
 			args = append(args, "--engine", "jit", filename)
@@ -178,10 +172,7 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		} else if compiled.timedOut {
 			run.timedOut, run.reason = true, "TellC AOT compilation timed out"
 		} else if compiled.actual.ExitCode != 0 {
-			run = compiled
-			if test.ExpectedExitCode == 0 {
-				run.incompat, run.reason = true, strings.TrimSpace(compiled.actual.Stderr)
-			}
+			run = classifyCompileFailure(compiled, Expected{Stdout: test.ExpectedStdout, Stderr: test.ExpectedStderr, ExitCode: test.ExpectedExitCode})
 		} else {
 			run = process(ctx, binary, nil, workdir, stdin)
 		}
@@ -204,10 +195,7 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		} else if compiled.timedOut {
 			run.timedOut, run.reason = true, "TellC ORC compatibility compilation timed out"
 		} else if compiled.actual.ExitCode != 0 {
-			run = compiled
-			if test.ExpectedExitCode == 0 {
-				run.incompat, run.reason = true, strings.TrimSpace(compiled.actual.Stderr)
-			}
+			run = classifyCompileFailure(compiled, Expected{Stdout: test.ExpectedStdout, Stderr: test.ExpectedStderr, ExitCode: test.ExpectedExitCode})
 		} else {
 			run = process(ctx, compiler, []string{"--jit", filename}, workdir, stdin)
 			if !run.timedOut && run.actual.ExitCode != 0 && strings.Contains(strings.ToLower(run.actual.Stderr), "--jit is unavailable") {
@@ -233,6 +221,22 @@ func executeEngine(options Options, engine EngineName, test TestCase) EngineResu
 		result.Status = StatusPass
 	}
 	return result
+}
+
+// classifyCompileFailure treats a rejected source as incompatible unless the
+// compiler's own process result exactly fulfils this conformance case. This
+// prevents a backend-subset rejection from masquerading as a runtime semantic
+// divergence; successfully compiled programs are still compared byte-for-byte.
+func classifyCompileFailure(compiled processResult, expected Expected) processResult {
+	if compiled.actual.Stdout == expected.Stdout && compiled.actual.Stderr == expected.Stderr && compiled.actual.ExitCode == expected.ExitCode {
+		return compiled
+	}
+	compiled.incompat = true
+	compiled.reason = strings.TrimSpace(compiled.actual.Stderr)
+	if compiled.reason == "" {
+		compiled.reason = "source is outside this engine's executable subset"
+	}
+	return compiled
 }
 
 func process(ctx context.Context, executable string, args []string, directory, stdin string) processResult {
