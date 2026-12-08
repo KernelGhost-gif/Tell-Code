@@ -267,6 +267,7 @@ func (r *runtime) traceBindings(scope *env) []TraceBinding {
 }
 
 func traceCollectionShape(value any) *TraceShape {
+	value = unwrapShapedCollection(value)
 	switch collection := value.(type) {
 	case []any:
 		return &TraceShape{Kind: "list", Length: len(collection), ElementType: traceElementType(collection)}
@@ -304,6 +305,7 @@ func traceElementType(values []any) string {
 }
 
 func traceValuePreview(value any) string {
+	value = unwrapShapedCollection(value)
 	switch value := value.(type) {
 	case nil, bool, float64, int, int64:
 		return display(value)
@@ -381,6 +383,7 @@ func runWithTrace(source, filename string, input io.Reader, writer io.Writer, op
 	r := newRuntime(filename, input, output, DefaultExecutionLimits())
 	r.traceSink = sink
 	session := &Session{runtime: r}
+	defer session.Close()
 	runErr := session.Exec(source, filename)
 	if runErr != nil {
 		_ = sink.emitRunError(runErr, filename)

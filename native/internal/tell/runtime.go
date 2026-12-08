@@ -199,7 +199,7 @@ func typeMatches(typeName string, value any, e *env) (bool, error) {
 
 func shapeValueForAnnotation(value any, annotation string) (any, error) {
 	shape, err := ParseShapeDescriptor(annotation)
-	if err != nil || !shape.isCollection() {
+	if err != nil || !shape.isLivingShape() {
 		return value, nil
 	}
 	return shapeCollectionValue(value, shape)
@@ -208,6 +208,9 @@ func shapeValueForAnnotation(value any, annotation string) (any, error) {
 func (r *runtime) checkType(annotation string, value any, e *env, name string) error {
 	match, err := typeMatches(annotation, value, e)
 	if err != nil {
+		if shape, parseErr := ParseShapeDescriptor(annotation); parseErr == nil && shape.isLivingShape() {
+			return fail("type mismatch for %q: %v", name, err)
+		}
 		return err
 	}
 	if !match {
@@ -227,6 +230,11 @@ func (r *runtime) declare(e *env, name string, value any, typeName string, const
 		if err := r.checkType(typeName, value, e, name); err != nil {
 			return err
 		}
+		shaped, err := shapeValueForAnnotation(value, typeName)
+		if err != nil {
+			return fail("type mismatch for %q: %v", name, err)
+		}
+		value = shaped
 		e.types[name] = typeName
 	}
 	if constant {
@@ -244,6 +252,11 @@ func (r *runtime) assign(e *env, name string, value any) error {
 		if err := r.checkType(typeName, value, e, name); err != nil {
 			return err
 		}
+		shaped, err := shapeValueForAnnotation(value, typeName)
+		if err != nil {
+			return fail("type mismatch for %q: %v", name, err)
+		}
+		value = shaped
 	}
 	e.set(name, value)
 	return nil
