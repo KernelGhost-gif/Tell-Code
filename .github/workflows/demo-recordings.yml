@@ -21,7 +21,7 @@ permissions:
   contents: write
 concurrency:
   group: tell-readme-section-demos-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   record:
     runs-on: ubuntu-latest
