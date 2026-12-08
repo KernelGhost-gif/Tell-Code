@@ -2,7 +2,7 @@ name: Native runtime
 
 on:
   push:
-    branches: [main, master, "feat/glassline-v0.1"]
+    branches: [main, master, "feat/glassline-v0.1", agent-chat]
   pull_request:
   workflow_dispatch:
 
