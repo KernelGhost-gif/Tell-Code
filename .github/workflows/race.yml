@@ -43,6 +43,12 @@ jobs:
           go vet ./internal/race ./cmd/tell
           mkdir -p ../build
           go build -o ../build/tell ./cmd/tell
+          set +e
+          ../build/tell race > "$RUNNER_TEMP/tell-race.stdout" 2> "$RUNNER_TEMP/tell-race.stderr"
+          status=$?
+          set -e
+          test "$status" -eq 64
+          grep -q '^usage: tell race' "$RUNNER_TEMP/tell-race.stderr"
 
   full-conformance:
     if: github.ref == 'refs/heads/main'
