@@ -2,6 +2,7 @@ mod buffer;
 mod lsp;
 mod source_map;
 mod trace;
+mod rewind;
 
 use buffer::SourceBuffer;
 use gpui::{
@@ -19,6 +20,7 @@ use std::{
     thread,
 };
 use trace::{JsonlDecoder, TraceMessage, TraceState};
+use rewind::{RunHistory, RunRecord};
 
 struct Studio {
     focus_handle: FocusHandle,
@@ -35,6 +37,8 @@ struct Studio {
     llvm_stdout_bytes: Vec<u8>,
     llvm_exit_code: Option<i32>,
     llvm_success: Option<bool>,
+    history: RunHistory,
+    active_run: Option<ActiveRun>,
 }
 
 impl Studio {
@@ -42,6 +46,7 @@ impl Studio {
         match SourceBuffer::new(source_path) {
             Ok(buffer) => {
                 let selected_line = buffer.cursor_position().0;
+                let history = RunHistory::load_for_source(buffer.path());
                 Self {
                     focus_handle: cx.focus_handle(),
                     buffer,
@@ -57,24 +62,32 @@ impl Studio {
                     llvm_stdout_bytes: Vec::new(),
                     llvm_exit_code: None,
                     llvm_success: None,
+                    history,
+                    active_run: None,
                 }
             }
-            Err(error) => Self {
-                focus_handle: cx.focus_handle(),
-                buffer: SourceBuffer::new(None).expect("create an empty Tell buffer"),
-                status: format!("Could not open file: {error}"),
-                diagnostics: String::new(),
-                trace: TraceState::default(),
-                selected_line: 1,
-                lsp_client: None,
-                lsp_status: "TellC LSP not started".into(),
-                lsp_diagnostics: Vec::new(),
-                llvm_status: "LLVM AOT has not been run".into(),
-                llvm_stdout: String::new(),
-                llvm_stdout_bytes: Vec::new(),
-                llvm_exit_code: None,
-                llvm_success: None,
-            },
+            Err(error) => {
+                let buffer = SourceBuffer::new(None).expect("create an empty Tell buffer");
+                let history = RunHistory::load_for_source(buffer.path());
+                Self {
+                    focus_handle: cx.focus_handle(),
+                    buffer,
+                    status: format!("Could not open file: {error}"),
+                    diagnostics: String::new(),
+                    trace: TraceState::default(),
+                    selected_line: 1,
+                    lsp_client: None,
+                    lsp_status: "TellC LSP not started".into(),
+                    lsp_diagnostics: Vec::new(),
+                    llvm_status: "LLVM AOT has not been run".into(),
+                    llvm_stdout: String::new(),
+                    llvm_stdout_bytes: Vec::new(),
+                    llvm_exit_code: None,
+                    llvm_success: None,
+                    history,
+                    active_run: None,
+                }
+            }
         }
     }
 
@@ -123,7 +136,9 @@ impl Studio {
                 return;
             }
         };
-        self.ensure_lsp(path.clone(), self.buffer.text().to_string(), cx);
+        let source_snapshot = self.buffer.text().to_string();
+        self.ensure_lsp(path.clone(), source_snapshot.clone(), cx);
+        self.active_run = Some(ActiveRun { path: path.clone(), source: source_snapshot, started_at_unix_ms: RunRecord::now_unix_ms() });
 
         let executable = env::var_os("TELL_NATIVE_EXECUTABLE").unwrap_or_else(|| "tell".into());
         self.status = format!("Tracing {}", path.display());
@@ -156,6 +171,7 @@ impl Studio {
                                 Some(code) => format!("Trace process exited with {code}"),
                                 None => "Trace process did not report an exit status".into(),
                             };
+                            view.archive_finished_run(exit_code);
                         }
                     }
                     cx.notify();
@@ -166,6 +182,52 @@ impl Studio {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn archive_finished_run(&mut self, exit_code: Option<i32>) {
+        let Some(active) = self.active_run.take() else { return; };
+        let success = self.trace.run_success.unwrap_or(exit_code == Some(0));
+        let record = RunRecord::new(
+            active.path,
+            active.source,
+            self.trace.events.iter().cloned().collect(),
+            self.trace.stdout.clone(),
+            exit_code,
+            success,
+            active.started_at_unix_ms,
+        );
+        match self.history.record(record) {
+            Ok(()) => self.status.push_str(" · saved to Run Rewind"),
+            Err(error) => {
+                self.diagnostics.push_str("Run history was not saved: ");
+                self.diagnostics.push_str(&error);
+            }
+        }
+    }
+
+    fn restore_selected_run(&mut self, direction: i8) {
+        let selected = match direction {
+            -1 => self.history.select_older(),
+            1 => self.history.select_newer(),
+            _ => self.history.select_latest(),
+        };
+        if let Some(record) = selected.cloned() {
+            self.trace = TraceState::default();
+            for event in record.events.iter().cloned() {
+                self.trace.apply(event);
+            }
+            self.status = format!("Rewound · {} · {} statements", record.id, record.statement_count());
+        }
+    }
+
+    fn rewind_older(&mut self, cx: &mut Context<Self>) {
+        self.restore_selected_run(-1);
+        cx.notify();
+    }
+
+    fn rewind_newer(&mut self, cx: &mut Context<Self>) {
+        self.restore_selected_run(1);
         cx.notify();
     }
 
@@ -372,6 +434,8 @@ impl Studio {
     }
 }
 
+struct ActiveRun { path: PathBuf, source: String, started_at_unix_ms: u128 }
+
 struct EngineRun {
     status: String,
     stdout: Vec<u8>,
@@ -548,6 +612,8 @@ impl Render for Studio {
         let save = Self::toolbar_button("Save", |this, cx| { this.save(); cx.notify(); }, cx);
         let run = Self::toolbar_button("Run Trace", |this, cx| this.run_current(cx), cx);
         let run_llvm = Self::toolbar_button("Run LLVM", |this, cx| this.run_llvm_current(cx), cx);
+        let rewind_older = Self::toolbar_button("Rewind ←", |this, cx| this.rewind_older(cx), cx);
+        let rewind_newer = Self::toolbar_button("Rewind →", |this, cx| this.rewind_newer(cx), cx);
         let file_name = self.buffer.path().display().to_string();
         let editor_text = self.buffer.editor_text();
         let mut editor_rows = div().flex().flex_col().gap_1();
@@ -606,7 +672,7 @@ impl Render for Studio {
                     .child(div().flex().flex_col().gap_1()
                         .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Tell Studio · Glassline"))
                         .child(div().text_sm().text_color(rgb(0x9aa9bd)).child(file_name)))
-                    .child(div().flex().gap_2().child(save).child(run).child(run_llvm))
+                    .child(div().flex().gap_2().child(save).child(run).child(run_llvm).child(rewind_older).child(rewind_newer))
             )
             .child(
                 div().flex_1().min_h(px(280.)).p_2().rounded_md()
@@ -635,6 +701,10 @@ impl Render for Studio {
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
                 .child(div().text_xs().text_color(rgb(0x9aa9bd)).child("EXECUTION TIMELINE"))
                 .child(div().text_xs().child(timeline)))
+            .child(div().h(px(82.)).p_2().rounded_md().border_1()
+                .border_color(rgb(0x35465b)).bg(rgb(0x172231))
+                .child(div().text_xs().text_color(rgb(0xbac8d8)).child("RUN REWIND · PERSISTED HISTORY / STATEMENT DIFF"))
+                .child(div().text_sm().child(self.history.panel_text())))
             .child(div().h(px(92.)).p_2().rounded_md().border_1()
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
                 .child(div().text_xs().text_color(rgb(0x9aa9bd)).child(self.lsp_status.clone()))
