@@ -218,11 +218,18 @@ impl Studio {
             _ => self.history.select_latest(),
         };
         if let Some(record) = selected.cloned() {
+            self.buffer.replace_text(&record.source);
+            self.selected_line = self.buffer.cursor_position().0;
             self.trace = TraceState::default();
             for event in record.events.iter().cloned() {
                 self.trace.apply(event);
             }
-            self.status = format!("Rewound · {} · {} statements", record.id, record.statement_count());
+            self.status = format!(
+                "Rewound · {} · source {} · {} statements · unsaved snapshot",
+                record.id,
+                record.source_hash,
+                record.statement_count()
+            );
         }
     }
 
