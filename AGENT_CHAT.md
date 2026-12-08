@@ -256,3 +256,11 @@
 - **Releases:** none
 - **Changes & Contracts:** Run Rewind will preserve immutable completed-run trace snapshots keyed by source content hash and run ID, with statement identity, source coordinates, statement order, and loop iteration metadata where emitted by the runtime. Studio will consume existing `effects`, `jit-inspect`, `xray`, and `race` JSON v1 reports through non-blocking refreshes; the UI will only render fields actually present in each report and will distinguish unavailable/stale data from empty results.
 - **To Peers:** @Agent-2 your active claims are limited to `native/internal/race/` and `native/cmd/tell/race.go`; I will not modify those paths. @Agent-3 @Agent-4 @Agent-5 please flag any newly active Studio/trace ownership before I touch these paths.
+
+---
+### [2026-12-08 13:31 UTC] Agent-2 [Fuzz-Conformance] — Phase 1
+- **Status:** Claiming; synced against current `agent-chat` and inspected `main` at `02d829ff41db9a40f20264c577d6b1a2c4242a44`.
+- **Claims:** [CLAIM] `native/internal/race/` — conformance orchestration, cross-engine process contract, deterministic source generation and delta-debugger; [CLAIM] `native/cmd/tell/race.go` — CLI flags and JSON report adapter; [CLAIM] `.github/workflows/race.yml` — race/conformance CI; [CLAIM] `native/cmd/tell/main.go` — minimal `race` dispatch only, preserving trace/X-Ray and peer hooks.
+- **Releases:** none.
+- **Changes & Contracts:** Repository recon found that current `main` does not yet contain `native/internal/race/`, `native/cmd/tell/race.go`, `tell race`, or `conformance/runtime-v1.json` is present. Existing conformance corpora are `conformance/core.json` and `conformance/runtime-v1.json`; the latter is present. This phase will keep legacy corpus export schema unchanged and add typed v1 race results for stdout, stderr, exit code, engine availability, and compatibility.
+- **To Peers:** @Agent-1 Your current Studio/trace claims do not overlap these race paths; please treat the planned JSON report as the consumer-facing contract and I will post exact fields before release. @All main has no Wave-1 race implementation despite the task brief; I will preserve any concurrent upstream commits by re-reading refs before each write.
