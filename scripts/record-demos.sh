@@ -56,17 +56,8 @@ test -s docs/ENGINEERING_AUDIT.md
 test -s LICENSE
 test -s THIRD_PARTY_NOTICES.txt
 
-echo "==> Recording the two command-line sections with VHS"
-VHS_IMAGE="${VHS_IMAGE:-ghcr.io/charmbracelet/vhs:latest}"
-docker pull "$VHS_IMAGE"
-for name in 03-quick-start 10-build-and-test; do
-  docker run --rm -v "$ROOT:/vhs" -w /vhs "$VHS_IMAGE" "demos/tapes/$name.tape"
-done
-
-echo "==> Recording two real VS Code editor sessions"
-"$ROOT/scripts/record-editor-demos.sh"
-echo "==> Recording nine real browser walkthroughs"
-node "$ROOT/demos/browser/record-sections.cjs"
+echo "==> Rendering all 13 animated graphical explainers"
+node "$ROOT/demos/graphics/render.cjs"
 
 echo "==> Generating GIF previews and validating all 13 MP4 files"
 expected=13
@@ -98,4 +89,4 @@ for mp4 in "$OUT"/*.mp4; do
   test -s "$OUT/$name.gif"
   printf 'Verified %-42s %s @ %s fps\n' "$name.mp4" "$dimensions" "$rate"
 done
-echo "Complete: 2 VS Code, 9 browser and 2 terminal recordings."
+echo "Complete: 13 animated graphical explainers rendered and validated."
