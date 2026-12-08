@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tell-studio-${{ github.workflow }}-${{ github.ref }}
+  group: tell-studio-${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
