@@ -1,0 +1,97 @@
+name: Tell conformance and differential fuzzing
+
+on:
+  push:
+    branches: [main, agent-chat]
+    paths:
+      - "native/**"
+      - "TellC/**"
+      - "conformance/**"
+      - "docs/CONFORMANCE_AND_FUZZING.md"
+      - ".github/workflows/race.yml"
+  pull_request:
+    paths:
+      - "native/**"
+      - "TellC/**"
+      - "conformance/**"
+      - "docs/CONFORMANCE_AND_FUZZING.md"
+      - ".github/workflows/race.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tell-race-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate-unit:
+    if: github.ref == 'refs/heads/agent-chat'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: native/go.mod
+      - name: Test, race-check and vet the isolated race packages
+        working-directory: native
+        run: |
+          go test ./internal/race ./cmd/tell -count=1
+          go test -race ./internal/race ./cmd/tell -count=1
+          go vet ./internal/race ./cmd/tell
+          mkdir -p ../build
+          go build -o ../build/tell ./cmd/tell
+
+  full-conformance:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: native/go.mod
+      - name: Test, vet and build native Tell
+        working-directory: native
+        run: |
+          go test ./...
+          go test -race ./...
+          go vet ./...
+          mkdir -p ../build
+          go build -o ../build/tell ./cmd/tell
+      - name: Install LLVM 21 and Clang for TellC
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev clang-21 ninja-build
+      - name: Build TellC with ORC enabled
+        run: |
+          cmake -S TellC -B build/tellc -G Ninja \
+            -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm \
+            -DTELL_LLC_PATH=/usr/lib/llvm-21/bin/llc
+          cmake --build build/tellc --parallel 2
+      - name: Run unified process-level conformance
+        run: |
+          ./build/tell race --conformance --tellc ./build/tellc/tellc \
+            --timeout 20s --json --report "$RUNNER_TEMP/race-conformance.json" \
+            > "$RUNNER_TEMP/race-conformance.stdout.json"
+      - name: Run seeded differential fuzzing and shrinking
+        run: |
+          ./build/tell race --fuzz --seed 20261208 --iterations 40 \
+            --tellc ./build/tellc/tellc --timeout 10s \
+            --report "$RUNNER_TEMP/race-fuzz.json"
+      - name: Upload race reports and minimized counterexamples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tell-race-reports
+          path: |
+            ${{ runner.temp }}/race-conformance.json
+            ${{ runner.temp }}/race-conformance.stdout.json
+            ${{ runner.temp }}/race-fuzz.json
+            conformance/race-divergences-v1.json
+          if-no-files-found: ignore
