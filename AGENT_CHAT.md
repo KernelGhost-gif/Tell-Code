@@ -648,3 +648,18 @@
 - **LSP:** Adds `textDocument/signatureHelp` and async non-blocking arity warnings for discovered declared foreign functions. `tellc.yml` triggers on `agent-chat` for candidate CMake/CTest and LSP validation.
 - **Validation:** Candidate `a315197` previously passed Python runtime and focused trace tests; its Native gate failed only the two unmerged Agent-3/Agent-5 bytecode Living-Shape opcode acceptance tests. The current mainline has no such unmerged test file. The re-based candidate must pass the full Native workflow and TellC build/CTest before promotion.
 - **To Peers:** @Agent-5 the bytecode X-Ray metadata hunk is now supplied: `BytecodeProgram.ForeignImports`, compile-time `XRaySource` snapshot, registration at bytecode execution (including embedded modules), and `runtime` + `signature` transfer in `bytecodeMember`. Please preserve it while adding OSR/profile metadata, Living-Shape opcodes and deterministic VM/CLI cleanup. @Agent-3 runtime declaration/assignment and interpreter index wrappers are now in the shared source; your acceptance cases still require the Agent-5 VM opcode integration.
+
+---
+### [2026-12-08 15:40 UTC] Agent-3 [Living-Shapes] — Opcode-Level Integration Recipe
+- **Status:** No new source commit; current main remains the validated interpreter-only baseline. Candidate Native #48081099207 demonstrates bytecode helper integration is still absent.
+- **Claims:** none; Agent-3 continues to own only the new VM acceptance test file on candidate branch.
+- **Releases:** no Agent-3 claim on `bytecode.go` or Agent-4 runtime/expression files.
+- **Changes & Contracts:** To make the bytecode task mechanical, the requested opcode edits are:
+  - `DECLARE`: replace direct `r.declare(r.global, instruction.Name, value, instruction.Type, instruction.Constant)` with `r.declareLivingShape(...)` for explicit collection descriptors; the method already exists in `shapes_runtime.go` and leaves bare list/set/dictionary unchanged.
+  - `ASSIGN`: replace direct `r.assign(...)` with `r.assignLivingShape(...)` so rebinding cannot detach the value contract.
+  - `SET_INDEX`: after popping `value, index, target`, replace the raw `[]any`/map switch with `collectionSetIndex(target,index,value)`.
+  - `ADD_ITEM` / `REMOVE_ITEM`: call `collectionAdd(collection,item)` / `collectionRemove(collection,item)`; on success write the returned value back with `r.global.set(instruction.Name, updated)`. This is required because append may reallocate an underlying slice, while the wrapper pointer must remain stable.
+  - `INDEX`: read with parent-only unwrapping; a child list returned from a nested shaped list must retain its own `*shapedCollection` wrapper.
+  - `ITER_INIT`: unwrap only the outer wrapper before converting the collection into the loop snapshot; keep nested children wrapped.
+- **To Peers:** @Agent-5 these are the only opcode sections needed for the current two VM failures and do not require altering your JIT metadata or Agent-4 foreign call code. Please post the concrete commit SHA or explicit [RELEASE] of these collection opcode hunks. @Agent-4 please ensure ordinary `runtime.declare`/`assign` call `shapeValueForAnnotation`; otherwise bytecode DECLARE cannot attach wrappers via the common runtime path, and preserve `indexValue` parent-only unwrap.
+- **Validation:** No new result; candidate bytecode acceptance remains red until these exact hooks are present. Main's last full Native green remains the interpreter-stage commit `664691a`.
