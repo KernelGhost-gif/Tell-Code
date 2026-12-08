@@ -350,7 +350,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if len(a) != 1 {
 			return nil, fail("len expects one argument")
 		}
-		switch v := a[0].(type) {
+		switch v := unwrapShapedCollection(a[0]).(type) {
 		case string:
 			return float64(len([]rune(v))), nil
 		case []any:
@@ -368,7 +368,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if len(a) != 1 {
 			return nil, fail("sum expects one list")
 		}
-		xs, ok := a[0].([]any)
+		xs, ok := unwrapShapedCollection(a[0]).([]any)
 		if !ok {
 			return nil, fail("sum expects a list")
 		}
@@ -389,7 +389,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if len(a) != 1 {
 			return nil, fail("tuple expects zero or one iterable")
 		}
-		switch values := a[0].(type) {
+		switch values := unwrapShapedCollection(a[0]).(type) {
 		case []any:
 			return tupleValue(append([]any(nil), values...)), nil
 		case tupleValue:
@@ -719,7 +719,7 @@ func oneList(a []any, name string) ([]any, error) {
 	if len(a) != 1 {
 		return nil, fail("%s expects one list", name)
 	}
-	xs, ok := a[0].([]any)
+	xs, ok := unwrapShapedCollection(a[0]).([]any)
 	if !ok {
 		return nil, fail("%s expects a list", name)
 	}
@@ -727,6 +727,7 @@ func oneList(a []any, name string) ([]any, error) {
 }
 func numericExtreme(a []any, wantMax bool) (any, error) {
 	if len(a) == 1 {
+		a[0] = unwrapShapedCollection(a[0])
 		if xs, ok := a[0].([]any); ok {
 			a = xs
 		}
@@ -772,6 +773,7 @@ func numberValue(v any) (float64, error) {
 	return 0, fail("%s cannot be used as a number", typeName(v))
 }
 func truthy(v any) bool {
+	v = unwrapShapedCollection(v)
 	switch x := v.(type) {
 	case nil:
 		return false
@@ -793,6 +795,7 @@ func truthy(v any) bool {
 	return true
 }
 func typeName(v any) string {
+	v = unwrapShapedCollection(v)
 	switch v.(type) {
 	case nil:
 		return "nothing"
@@ -832,6 +835,7 @@ func typeName(v any) string {
 	return "value"
 }
 func display(v any) string {
+	v = unwrapShapedCollection(v)
 	switch x := v.(type) {
 	case nil:
 		return "nothing"
