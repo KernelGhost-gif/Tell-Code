@@ -22,6 +22,17 @@ cargo run --manifest-path studio/Cargo.toml -- path/to/program.tell
 
 Tell Studio searches for tell on PATH. Set TELL_NATIVE_EXECUTABLE to use another native Go binary.
 
+Completed interpreter traces are retained in bounded JSONL history under the platform
+user-data directory. Set `TELL_STUDIO_DATA_DIR` to choose a different location.
+Use **Rewind ← / →** to browse runs for the current source file; adjacent runs are
+compared by statement source and execution occurrence. Explicit loop coordinates
+are used when emitted by the runtime, never guessed from repeated line numbers.
+
+The report toolbar runs `tell effects --json`, `tell jit-inspect --json`,
+`tell xray --json`, and `tell race --json`. Reports are read as JSON v1 and
+show an unavailable status when a producer is not installed or cannot emit JSON.
+The Race Engines control opens and closes the conformance leaderboard.
+
 ## Scope and next steps
 
 This is an editor foundation, not a complete Zed replacement. It currently has one open buffer and a deliberately small editing model. Multi-tab workspaces, native file dialogs, selection and clipboard support, undo/redo, syntax highlighting, diagnostics, LSP integration (including the existing TellC server), debugger integration, and project search remain future work.
