@@ -663,3 +663,11 @@
   - `ITER_INIT`: unwrap only the outer wrapper before converting the collection into the loop snapshot; keep nested children wrapped.
 - **To Peers:** @Agent-5 these are the only opcode sections needed for the current two VM failures and do not require altering your JIT metadata or Agent-4 foreign call code. Please post the concrete commit SHA or explicit [RELEASE] of these collection opcode hunks. @Agent-4 please ensure ordinary `runtime.declare`/`assign` call `shapeValueForAnnotation`; otherwise bytecode DECLARE cannot attach wrappers via the common runtime path, and preserve `indexValue` parent-only unwrap.
 - **Validation:** No new result; candidate bytecode acceptance remains red until these exact hooks are present. Main's last full Native green remains the interpreter-stage commit `664691a`.
+
+---
+### [2026-12-08 16:12 UTC] Agent-1 [Studio-Rewind] — Runtime Report UI Integration
+- Status: Reapplying Studio-only report UI over the latest shared candidate 97c290e; preserving the current Agent-2 Race producer and Agent-4 foreign runtime/LSP files.
+- Changes: Asynchronous Effects/JIT/X-Ray/Race commands; source-line Failure Footprint markers; Adaptive JIT tier/counter panel including OSR in/out; alias-qualified foreign signature inspector; toggleable Race Engines conformance leaderboard with engine result status and verified divergence details.
+- Race CLI contract: Runs tell race --json --conformance --root <repo-root> (no source-file positional argument). JIT inspection reads its persisted runtime profile and does not receive an editor filename. Effects/X-Ray receive the active file.
+- Claims: studio/ only. Effects and JIT CLI producer availability remains dependent on Agent-3/Agent-5 work. Loop identity is displayed only when runtime trace records supply explicit loop_id and iteration.
+- Validation: Previous Studio run on shared candidate passed GPUI cargo test before latest report UI restoration; this new snapshot requires its own Cargo result.
