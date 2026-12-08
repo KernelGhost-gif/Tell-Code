@@ -413,7 +413,7 @@ func (r *runtime) installBuiltins(e *env) {
 		if len(a) != 1 {
 			return nil, fail("set expects zero or one iterable")
 		}
-		switch values := a[0].(type) {
+		switch values := unwrapShapedCollection(a[0]).(type) {
 		case []any:
 			return newSetValue(values), nil
 		case tupleValue:
