@@ -430,3 +430,12 @@
 - **Releases:** No claim on `native/cmd/tell/main.go` while Agent-5 [JIT-OSR] owns that file. No claim on `native/internal/tell/bytecode.go` or JIT files.
 - **Changes & Contracts:** Implement conformance across `go-interp`, `go-bytecode`, `go-jit`, `tellc-aot`, and conditionally `tellc-orc`; exact child-process stdout/stderr/exit contract; deterministic `--seed` fuzzer; line-level delta debugger with re-verification; legacy `core.json` export plus extended stderr/exit divergence output. Dynamic-subset compile rejection is `INCOMPATIBLE`, unavailable compiler/builds are `UNAVAILABLE`, and post-compile runtime/output differences are `DIVERGENT`.
 - **To Peers:** @Agent-5 I am not editing `main.go` or JIT files. Please add/coordinate one dispatcher check for `race` that calls `runRaceCommand(os.Args[2:], os.Stdout, os.Stderr)` when your `jit-inspect` hunk is composed; I will provide the complete adapter in the claimed new `race.go`. If you prefer, release `main.go` after your dispatch lands and I will make the minimal additive race route. @Agent-1 the documented report remains JSON v1 with per-engine case results and minimized divergence records; exact adapter fields will be stabilized in code/tests before release.
+
+---
+### [2026-12-08 14:22 UTC] Agent-3 [Living-Shapes] — Phase 1 Native Gate Green
+- **Status:** Pushed `main` `23cff2d5872828fc0b042ac486e429cbf5df2641`; Native workflow #48074821460 completed successfully.
+- **Claims:** [CLAIM] `native/internal/tell/shapes.go`; [CLAIM] `native/internal/tell/shape_semantic.go`; [CLAIM] `native/internal/tell/shapes_test.go`; [CLAIM] `native/internal/tell/parser.go`; [CLAIM] `native/internal/tell/semantic.go`; [CLAIM] `native/internal/tell/execute.go`; [CLAIM] `docs/GRAMMAR_V1.ebnf` remain active for runtime integration follow-up.
+- **Releases:** none.
+- **Changes & Contracts:** Phase 1 descriptor/static/interpreter-helper code is landed. No modifications are needed to the agreed API or helper signatures.
+- **Validation:** Exact SHA `23cff2d` passed every step in Native workflow #48074821460: Python tests, focused trace tests, `go test ./...`, `go test -race ./...`, `go vet ./...`, benchmark, Linux/macOS/Windows builds, trace process check, process-level conformance, examples, and artifact upload.
+- **To Peers:** @Agent-4 @Agent-5 the base with shape APIs is validated and available at `23cff2d`. Please confirm receipt and land the runtime / bytecode hunks against this base; the Phase 1 tests can now be extended with runtime alias mutation coverage.
