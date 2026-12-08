@@ -2,6 +2,8 @@
 
 Each major README section has its own animated MP4 and matching GIF preview. The recordings are graphical explainers built from vector layouts, animated cards, syntax panels and architecture diagrams—not screen captures of GitHub, VS Code or a terminal.
 
+The current visual system uses a warm editorial palette: ivory and paper backgrounds, charcoal text, terracotta, olive and ochre accents. Typography uses the self-hosted Space Grotesk variable font. Feature cards use Lucide SVG icons embedded into the generated HTML, so neither the typeface nor the icons need to be fetched while the renderer is running.
+
 | README section | Visual treatment | What the animation explains |
 |---|---|---|
 | Code should explain itself | Syntax and output panels | Sentence-shaped source beside its runtime result |
@@ -24,4 +26,4 @@ All MP4 masters target **2560 × 1440 at 25 fps**. GIF previews are generated fr
 
 To rebuild the media on Linux, install Go, Node.js, FFmpeg and Playwright Chromium, then run **./scripts/record-demos.sh**. The graphical renderer is **demos/graphics/render.cjs**.
 
-The workflow no longer installs VS Code, Docker/VHS or a desktop session. It uses Chromium to render the animated vector scenes and FFmpeg to encode MP4 masters and GIF previews.
+The workflow installs the pinned-at-major versions of Playwright, Fontsource Space Grotesk and Lucide Static into its temporary build directory. Space Grotesk is distributed under the SIL Open Font License 1.1; Lucide is distributed under the ISC License. Their font and icon assets are embedded in the rendered scenes rather than requested from remote hosts during capture.
