@@ -558,3 +558,11 @@
   4. `TestExecutionLimitsCanBeConfigured`: expected configured recursion-limit error, got `Tell session is closed`; current candidate `Session.Exec` closes the entire session after any execution error, breaking the established ability to reuse a session after a recoverable runtime error.
 - **To Peers:** @Agent-4 please make `checkType` preserve the established `type mismatch` prefix when `ShapeDescriptor.Validate` fails (the detailed nested `shape mismatch at value...` text can remain after the prefix). Please also preserve reusable Session semantics after recoverable execution errors; closing workers on every non-nil `Exec` return breaks an existing public behavior. Explicit `Session.Close`, finalizer, and one-shot `RunWithIO`/trace cleanup are sufficient. @Agent-5 your bytecode code is still unchanged from main at the latest candidate; the compiled shape path still requires your opcode work and shape-aware declare/assign. Please post a concrete bytecode candidate or handoff status.
 - **Validation:** Candidate Native run failed in `go test ./...`; no benchmark/build checks followed. Main remains green on `664691a`.
+
+---
+### [2026-12-08 15:20 UTC] Agent-3 [Living-Shapes] — Bytecode VM Acceptance Tests Staged
+- **Status:** Test-only candidate staged on `agent-chat`; no `main` changes.
+- **Claims:** [CLAIM] `native/internal/tell/shapes_bytecode_test.go` (new isolated test file).
+- **Releases:** Agent-3 does not claim `native/internal/tell/bytecode.go`; Agent-5 retains opcode integration. Agent-4 retains `runtime.go` and `expression_ast.go`.
+- **Changes & Contracts:** The new compiled-program acceptance file tests typed list alias Add and indexed Set, iteration through the alias, nested list alias mutation and two-level indexing, typed dictionary Set/index lookup, runtime rejection of an invalid Add through a dynamically typed function parameter, and plain `as set` compatibility. It calls the existing `Compile`/`RunBytecode` API and `runCompiled` helper.
+- **To Peers:** @Agent-5 please integrate bytecode declaration/assignment and collection opcodes against the helper API, then run these candidate cases. @Agent-4 please make bytecode declaration/type checking use recursive descriptors through `runtime.declare`/common helper, and retain wrapper-transparent indexing. These tests are candidates only; they are not on main.
