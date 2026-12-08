@@ -1,0 +1,224 @@
+package race
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGenerateProgramIsDeterministicAndBounded(t *testing.T) {
+	first := GenerateProgram(newDeterministicRNG(8172), 0)
+	second := GenerateProgram(newDeterministicRNG(8172), 0)
+	if first != second {
+		t.Fatalf("same seed generated different programs:\n%s\n%s", first, second)
+	}
+	lines := countLines(first)
+	if lines < 3 || lines > 6 {
+		t.Fatalf("generated program has %d lines; want 3–6", lines)
+	}
+	if !strings.HasPrefix(first, "let number v0 be ") || !strings.HasSuffix(first, "say v") && !strings.Contains(first, "\nsay v") {
+		t.Fatalf("generated program is outside the typed Tell subset:\n%s", first)
+	}
+}
+
+func TestMinimizePreservesFailureAndMinimumLineCount(t *testing.T) {
+	source := "one\ntwo\nkeep\nthree\nfour\n"
+	shrunk := Minimize(source, 3, func(candidate string) bool {
+		return strings.Contains(candidate, "keep") && strings.Contains(candidate, "one")
+	})
+	if !strings.Contains(shrunk, "keep") || !strings.Contains(shrunk, "one") {
+		t.Fatalf("minimizer lost the failure predicate:\n%s", shrunk)
+	}
+	if got := countLines(shrunk); got < 3 {
+		t.Fatalf("minimizer returned %d lines; minimum is 3", got)
+	}
+}
+
+func TestMinimizeReturnsOriginalWhenNothingCanBeRemoved(t *testing.T) {
+	source := "one\ntwo\nthree\nfour\n"
+	got := Minimize(source, 3, func(candidate string) bool { return candidate == source })
+	if got != source {
+		t.Fatalf("got %q, want original %q", got, source)
+	}
+}
+
+func TestWriteFixtureRejectsTraversal(t *testing.T) {
+	for _, name := range []string{"../escape.tell", "nested/../../escape.tell", `C:\\escape.tell`, `nested\\escape.tell`} {
+		if err := writeFixture(t.TempDir(), name, "bad"); err == nil {
+			t.Errorf("writeFixture accepted unsafe path %q", name)
+		}
+	}
+}
+
+func TestProcessCapturesStdoutStderrAndExitCodeExactly(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("shell fixture uses POSIX sh")
+	}
+	directory := t.TempDir()
+	script := filepath.Join(directory, "fixture.sh")
+	body := "#!/bin/sh\nprintf 'out\\r\\n'\nprintf 'err\\n' >&2\nexit 7\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	result := process(context.Background(), script, nil, directory, "")
+	if result.actual.Stdout != "out\r\n" || result.actual.Stderr != "err\n" || result.actual.ExitCode != 7 {
+		t.Fatalf("unexpected process result: %#v", result)
+	}
+}
+
+func TestProcessTimeoutIsExplicit(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("shell fixture uses POSIX sh")
+	}
+	directory := t.TempDir()
+	script := filepath.Join(directory, "slow.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	result := process(ctx, script, nil, directory, "")
+	if !result.timedOut || result.actual.ExitCode != 124 {
+		t.Fatalf("timeout not normalized: %#v", result)
+	}
+}
+
+func TestResultsDifferIncludesAllThreeProcessChannels(t *testing.T) {
+	base := EngineResult{Status: StatusPass, Actual: Actual{Stdout: "a", Stderr: "b", ExitCode: 0}}
+	for _, changed := range []EngineResult{
+		{Status: StatusPass, Actual: Actual{Stdout: "x", Stderr: "b", ExitCode: 0}},
+		{Status: StatusPass, Actual: Actual{Stdout: "a", Stderr: "x", ExitCode: 0}},
+		{Status: StatusPass, Actual: Actual{Stdout: "a", Stderr: "b", ExitCode: 1}},
+	} {
+		if !resultsDiffer(base, changed) {
+			t.Errorf("resultsDiffer missed mismatch: %#v", changed.Actual)
+		}
+	}
+}
+
+func TestRunConformanceRacesAllFiveProcessAdapters(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("fake process adapters use POSIX shell scripts")
+	}
+	root := t.TempDir()
+	fakeTell := filepath.Join(root, "tell")
+	fakeTellSource := `#!/bin/sh
+if [ "$1" = "build" ]; then
+  printf '#!/bin/sh\nprintf "ok\\n"\n' > "$3"
+  chmod +x "$3"
+  exit 0
+fi
+printf 'ok\n'
+`
+	if err := os.WriteFile(fakeTell, []byte(fakeTellSource), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeTellC := filepath.Join(root, "tellc")
+	fakeTellCSource := `#!/bin/sh
+if [ "$1" = "--jit" ]; then
+  printf 'ok\n'
+  exit 0
+fi
+if [ "$2" = "-o" ]; then
+  printf '#!/bin/sh\nprintf "ok\\n"\n' > "$3"
+  chmod +x "$3"
+  exit 0
+fi
+exit 2
+`
+	if err := os.WriteFile(fakeTellC, []byte(fakeTellCSource), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	core := `[ {"name":"fixture","source":"say 1","output":"ok\n"} ]`
+	runtime := `{"schema_version":1,"tests":[{"name":"fixture","filename":"fixture.tell","source_code":"say 1\n","expected_stdout":"ok\n","expected_stderr":"","expected_exit_code":0}]}`
+	if err := os.WriteFile(filepath.Join(root, "core.json"), []byte(core), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte(runtime), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := RunConformance(Options{
+		TellPath: fakeTell, TellCPath: fakeTellC,
+		CorePath: "core.json", RuntimePath: "runtime.json",
+		WorkingRoot: root, Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict != "PASS" || report.Summary.Cases != 2 {
+		t.Fatalf("unexpected conformance report: verdict=%s summary=%#v", report.Verdict, report.Summary)
+	}
+	if len(report.Engines) != 5 {
+		t.Fatalf("got %d engine summaries; want five", len(report.Engines))
+	}
+	for _, engine := range report.Engines {
+		if engine.Status != StatusPass || len(engine.Results) != 2 {
+			t.Errorf("engine %s did not pass both fixtures: %#v", engine.Name, engine)
+		}
+	}
+}
+
+func TestRunFuzzMinimizesReverifiesAndExports(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("fake process adapters use POSIX shell scripts")
+	}
+	root := t.TempDir()
+	fakeTell := filepath.Join(root, "tell")
+	if err := os.WriteFile(fakeTell, []byte("#!/bin/sh\nprintf 'left\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeTellC := filepath.Join(root, "tellc")
+	fakeTellCSource := `#!/bin/sh
+if [ "$1" = "--jit" ]; then
+  printf 'right\n'
+  exit 0
+fi
+if [ "$2" = "-o" ]; then
+  printf '#!/bin/sh\nexit 0\n' > "$3"
+  chmod +x "$3"
+  exit 0
+fi
+exit 2
+`
+	if err := os.WriteFile(fakeTellC, []byte(fakeTellCSource), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	corePath := filepath.Join(root, "core.json")
+	if err := os.WriteFile(corePath, []byte("[]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := RunFuzz(Options{
+		TellPath: fakeTell, TellCPath: fakeTellC,
+		CorePath: "core.json", ExportPath: "core.json", ExtendedPath: "race-divergences.json",
+		Engines: []EngineName{GoInterp, TellCORC}, Seed: 991, Iterations: 1,
+		WorkingRoot: root, Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict != "DIVERGENT" || len(report.Divergences) != 1 {
+		t.Fatalf("unexpected fuzz report: %#v", report)
+	}
+	divergence := report.Divergences[0]
+	if !divergence.Minimized || !divergence.Reverified || divergence.LineCount < 3 || divergence.LineCount > 6 {
+		t.Fatalf("counterexample was not minimized/reverified: %#v", divergence)
+	}
+	coreData, err := os.ReadFile(corePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var coreRows []map[string]any
+	if err := json.Unmarshal(coreData, &coreRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(coreRows) != 1 || coreRows[0]["source"] != divergence.Source {
+		t.Fatalf("legacy core export is wrong: %s", coreData)
+	}
+	if _, err := os.Stat(filepath.Join(root, "race-divergences.json")); err != nil {
+		t.Fatalf("extended export missing: %v", err)
+	}
+}
