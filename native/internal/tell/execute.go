@@ -245,9 +245,9 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 			return r.assignMany(e, statement.names, values, statement.constant)
 		}
 		if statement.constant || statement.annotation != "" {
-			return r.declare(e, statement.names[0], value, statement.annotation, statement.constant)
+			return r.declareLivingShape(e, statement.names[0], value, statement.annotation, statement.constant)
 		}
-		return r.assign(e, statement.names[0], value)
+		return r.assignLivingShape(e, statement.names[0], value)
 	case "call":
 		return nil
 	case "set":
@@ -258,7 +258,7 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 			}
 			return r.assignMany(e, statement.names, values, false)
 		}
-		return r.assign(e, statement.names[0], value)
+		return r.assignLivingShape(e, statement.names[0], value)
 	case "remember_field":
 		instance, getErr := e.get("this")
 		if getErr != nil {

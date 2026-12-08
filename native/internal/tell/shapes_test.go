@@ -33,3 +33,64 @@ func TestLivingShapesKeepUntypedCollectionsDynamic(t *testing.T){
  if err:=Analyze(source,"untyped.tell");err!=nil{t.Fatal(err)};var output bytes.Buffer
  if err:=RunWithIO(source,"untyped.tell",strings.NewReader(""),&output);err!=nil{t.Fatal(err)};if output.String()!="[10]\n"{t.Fatalf("untyped behavior changed: %q",output.String())}
 }
+
+
+func runParsedProgramWithoutStaticAnalysis(source string) (*runtime, error) {
+	nodes, err := parse(source, "living-shape-runtime.tell")
+	if err != nil {
+		return nil, err
+	}
+	r := newRuntime("living-shape-runtime.tell", strings.NewReader(""), &bytes.Buffer{}, DefaultExecutionLimits())
+	for _, statement := range nodes {
+		if err := r.execNode(statement, r.global); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+func TestLivingShapeRuntimeRejectsMutationThroughAlias(t *testing.T) {
+	cases := []struct {
+		name, source string
+	}{
+		{
+			name: "Add through alias",
+			source: "Let scores as list of number be [10, 20].\nLet backup be scores.\nAdd \"wrong\" to backup.",
+		},
+		{
+			name: "indexed Set through either name",
+			source: "Let scores as list of number be [10, 20].\nLet backup be scores.\nSet scores[0] to \"wrong\".",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := runParsedProgramWithoutStaticAnalysis(test.source)
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), "shape mismatch") {
+				t.Fatalf("expected runtime shape mismatch, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLivingShapeRuntimeMutationThroughAliasUpdatesOriginal(t *testing.T) {
+	source := "Let scores as list of number be [10, 20].\nLet backup be scores.\nAdd 30 to backup."
+	r, err := runParsedProgramWithoutStaticAnalysis(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := r.global.get("scores")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection, ok := unwrapShapedCollection(value).([]any)
+	if !ok || len(collection) != 3 || collection[2] != float64(30) {
+		t.Fatalf("mutation through alias did not update original value: %#v", unwrapShapedCollection(value))
+	}
+	backup, err := r.global.get("backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != backup {
+		t.Fatal("alias no longer points at the same shaped collection")
+	}
+}
