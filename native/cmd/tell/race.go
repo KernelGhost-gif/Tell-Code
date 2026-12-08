@@ -12,6 +12,14 @@ import (
 	tracerace "github.com/KernelGhost-gif/Tell-Code/native/internal/race"
 )
 
+// init provides the race subcommand without touching main.go, which is shared
+// with the JIT-OSR agent. Other CLI commands continue to the normal main().
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == "race" {
+		os.Exit(runRaceCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+}
+
 func runRaceCommand(args []string, output, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("race", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
