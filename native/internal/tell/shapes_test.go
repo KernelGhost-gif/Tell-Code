@@ -108,7 +108,7 @@ func TestSetAlgebraAcceptsAnnotatedSets(t *testing.T) {
 		t.Fatalf("set algebra rejected annotated sets: %v", err)
 	}
 	for name, want := range map[string]int{
-		"merged": 4,
+		"merged": 3,
 		"common": 1,
 		"needs_approval": 1,
 	} {
@@ -123,5 +123,42 @@ func TestSetAlgebraAcceptsAnnotatedSets(t *testing.T) {
 		if len(values) != want {
 			t.Fatalf("%s has %d values, want %d: %#v", name, len(values), want, values)
 		}
+	}
+}
+
+
+func TestContainerOnlyAnnotationsKeepLegacyCollectionValues(t *testing.T) {
+	tests := []struct { name, binding, source, kind string }{
+		{"set", "values", "Let values as set be {3, 1, 3}.", "set"},
+		{"list", "rows", "Let rows as list be [[1], [2]].", "list"},
+		{"dictionary", "grades", "Let grades as dictionary be {\"Ada\": 100}.", "dictionary"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r, err := runParsedProgramWithoutStaticAnalysis(test.source)
+			if err != nil { t.Fatal(err) }
+			value, err := r.global.get(test.binding)
+			if err != nil { t.Fatal(err) }
+			if _, wrapped := value.(*shapedCollection); wrapped { t.Fatalf("container-only annotation unexpectedly attached a Living Shape: %#v", value) }
+			switch test.kind {
+			case "set": if _, ok := value.(setValue); !ok { t.Fatalf("got %T, want setValue", value) }
+			case "list": if _, ok := value.([]any); !ok { t.Fatalf("got %T, want []any", value) }
+			case "dictionary": if _, ok := value.(map[string]any); !ok { t.Fatalf("got %T, want map[string]any", value) }
+			}
+		})
+	}
+}
+
+func TestParseContainerOnlyAndLivingShapeCanonicalNames(t *testing.T) {
+	for source, want := range map[string]string{
+		"list":"list", "set":"set", "dictionary":"dictionary",
+		"list of number":"list of number", "set of number":"set of number",
+		"dictionary of text to number":"dictionary of text to number",
+	} {
+		shape, err := ParseShapeDescriptor(source)
+		if err != nil { t.Fatalf("%s: %v", source, err) }
+		if got := shape.String(); got != want { t.Fatalf("%s canonicalized to %q, want %q", source, got, want) }
+		wantLiving := source!="list" && source!="set" && source!="dictionary"
+		if shape.isLivingShape()!=wantLiving { t.Fatalf("%s Living Shape flag mismatch", source) }
 	}
 }

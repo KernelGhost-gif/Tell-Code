@@ -34,9 +34,9 @@ func ParseShapeDescriptor(source string)(ShapeDescriptor,error){
  case "boolean","bool":return ShapeDescriptor{Kind:ShapeBoolean},nil
  case "nothing","void":return ShapeDescriptor{Kind:ShapeNothing},nil
  case "tuple":return ShapeDescriptor{Kind:ShapeTuple},nil
- case "list":return ShapeDescriptor{Kind:ShapeList,Element:shapePointer(ShapeDescriptor{Kind:ShapeAny})},nil
- case "set":return ShapeDescriptor{Kind:ShapeSet,Element:shapePointer(ShapeDescriptor{Kind:ShapeAny})},nil
- case "dictionary","dict":return ShapeDescriptor{Kind:ShapeDictionary,Key:shapePointer(ShapeDescriptor{Kind:ShapeAny}),Value:shapePointer(ShapeDescriptor{Kind:ShapeAny})},nil
+ case "list":return ShapeDescriptor{Kind:ShapeList},nil
+ case "set":return ShapeDescriptor{Kind:ShapeSet},nil
+ case "dictionary","dict":return ShapeDescriptor{Kind:ShapeDictionary},nil
  default:return ShapeDescriptor{},fail("unknown type shape %q",source)
  }
 }
@@ -44,7 +44,19 @@ func shapePointer(shape ShapeDescriptor)*ShapeDescriptor{copy:=cloneShapeDescrip
 func cloneShapeDescriptor(shape ShapeDescriptor)ShapeDescriptor{if shape.Element!=nil{shape.Element=shapePointer(*shape.Element)};if shape.Key!=nil{shape.Key=shapePointer(*shape.Key)};if shape.Value!=nil{shape.Value=shapePointer(*shape.Value)};return shape}
 func shapeChild(child *ShapeDescriptor)ShapeDescriptor{if child==nil{return ShapeDescriptor{Kind:ShapeAny}};return cloneShapeDescriptor(*child)}
 func(s ShapeDescriptor)isCollection()bool{return s.Kind==ShapeList||s.Kind==ShapeSet||s.Kind==ShapeDictionary}
-func(s ShapeDescriptor)String()string{switch s.Kind{case ShapeList:return "list of "+shapeChild(s.Element).String();case ShapeSet:return "set of "+shapeChild(s.Element).String();case ShapeDictionary:return "dictionary of "+shapeChild(s.Key).String()+" to "+shapeChild(s.Value).String();default:return string(s.Kind)}}
+// isLivingShape distinguishes explicit recursive contracts from legacy
+// container-only annotations ("list", "set", and "dictionary").
+func(s ShapeDescriptor)isLivingShape()bool{
+ switch s.Kind{case ShapeList,ShapeSet:return s.Element!=nil;case ShapeDictionary:return s.Key!=nil||s.Value!=nil;default:return false}
+}
+func(s ShapeDescriptor)String()string{
+ switch s.Kind{
+ case ShapeList:if s.Element==nil{return "list"};return "list of "+shapeChild(s.Element).String()
+ case ShapeSet:if s.Element==nil{return "set"};return "set of "+shapeChild(s.Element).String()
+ case ShapeDictionary:if s.Key==nil&&s.Value==nil{return "dictionary"};return "dictionary of "+shapeChild(s.Key).String()+" to "+shapeChild(s.Value).String()
+ default:return string(s.Kind)
+ }
+}
 func(s ShapeDescriptor)Validate(value any)error{return s.validateAt(value,"value")}
 func(s ShapeDescriptor)validateAt(value any,path string)error{
  value=unwrapShapedCollection(value)
@@ -56,11 +68,17 @@ func(s ShapeDescriptor)validateAt(value any,path string)error{
  case ShapeNothing:if value==nil{return nil}
  case ShapeTuple:if _,ok:=value.(tupleValue);ok{return nil}
  case ShapeList:
-  values,ok:=value.([]any);if !ok{break};child:=shapeChild(s.Element);for i,item:=range values{if err:=child.validateAt(item,fmt.Sprintf("%s[%d]",path,i));err!=nil{return err}};return nil
+  values,ok:=value.([]any);if !ok{break}
+  if s.Element!=nil{child:=shapeChild(s.Element);for i,item:=range values{if err:=child.validateAt(item,fmt.Sprintf("%s[%d]",path,i));err!=nil{return err}}}
+  return nil
  case ShapeSet:
-  values,ok:=value.(setValue);if !ok{break};child:=shapeChild(s.Element);for i,item:=range values{if err:=child.validateAt(item,fmt.Sprintf("%s{%d}",path,i));err!=nil{return err}};return nil
+  values,ok:=value.(setValue);if !ok{break}
+  if s.Element!=nil{child:=shapeChild(s.Element);for i,item:=range values{if err:=child.validateAt(item,fmt.Sprintf("%s{%d}",path,i));err!=nil{return err}}}
+  return nil
  case ShapeDictionary:
-  values,ok:=value.(map[string]any);if !ok{break};keyShape,valueShape:=shapeChild(s.Key),shapeChild(s.Value);for key,item:=range values{if err:=keyShape.validateAt(key,path+" key");err!=nil{return err};if err:=valueShape.validateAt(item,fmt.Sprintf("%s[%q]",path,key));err!=nil{return err}};return nil
+  values,ok:=value.(map[string]any);if !ok{break};keyShape,valueShape:=shapeChild(s.Key),shapeChild(s.Value)
+  for key,item:=range values{if s.Key!=nil{if err:=keyShape.validateAt(key,path+" key");err!=nil{return err}};if s.Value!=nil{if err:=valueShape.validateAt(item,fmt.Sprintf("%s[%q]",path,key));err!=nil{return err}}}
+  return nil
  }
  return fail("shape mismatch at %s: expected %s, got %s",path,s.String(),typeName(value))
 }
@@ -69,7 +87,7 @@ func unwrapShapedCollection(value any)any{if w,ok:=value.(*shapedCollection);ok&
 func collectionContracts(value any)[]ShapeDescriptor{if w,ok:=value.(*shapedCollection);ok&&w!=nil{return w.contracts};return nil}
 func shapeCollectionValue(value any,shape ShapeDescriptor)(any,error){
  shape=cloneShapeDescriptor(shape)
- if !shape.isCollection(){if err:=shape.Validate(value);err!=nil{return nil,err};return value,nil}
+ if !shape.isLivingShape(){if err:=shape.Validate(value);err!=nil{return nil,err};return unwrapShapedCollection(value),nil}
  raw:=unwrapShapedCollection(value);if err:=shape.Validate(raw);err!=nil{return nil,err}
  if w,ok:=value.(*shapedCollection);ok&&w!=nil{
   for _,old:=range w.contracts{if old.String()==shape.String(){return w,nil}}
@@ -77,15 +95,15 @@ func shapeCollectionValue(value any,shape ShapeDescriptor)(any,error){
  }
  nested,err:=attachNestedShapes(raw,shape);if err!=nil{return nil,err};return &shapedCollection{shape:shape,value:nested,contracts:[]ShapeDescriptor{shape}},nil
 }
-func attachValueForShape(value any,shape ShapeDescriptor)(any,error){if shape.isCollection(){return shapeCollectionValue(value,shape)};if err:=shape.Validate(value);err!=nil{return nil,err};return value,nil}
+func attachValueForShape(value any,shape ShapeDescriptor)(any,error){if shape.isLivingShape(){return shapeCollectionValue(value,shape)};if err:=shape.Validate(value);err!=nil{return nil,err};return unwrapShapedCollection(value),nil}
 func attachNestedShapes(value any,shape ShapeDescriptor)(any,error){
  switch shape.Kind{
  case ShapeList:
-  values,ok:=value.([]any);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Element);if child.isCollection(){for i,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("list item %d: %v",i,err)};values[i]=v}};return values,nil
+  values,ok:=value.([]any);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Element);if child.isLivingShape(){for i,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("list item %d: %v",i,err)};values[i]=v}};return values,nil
  case ShapeSet:
-  values,ok:=value.(setValue);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Element);if child.isCollection(){for i,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("set item %d: %v",i,err)};values[i]=v}};return values,nil
+  values,ok:=value.(setValue);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Element);if child.isLivingShape(){for i,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("set item %d: %v",i,err)};values[i]=v}};return values,nil
  case ShapeDictionary:
-  values,ok:=value.(map[string]any);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Value);if child.isCollection(){for k,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("dictionary value %q: %v",k,err)};values[k]=v}};return values,nil
+  values,ok:=value.(map[string]any);if !ok{return nil,fail("expected %s",shape.String())};child:=shapeChild(shape.Value);if child.isLivingShape(){for k,item:=range values{v,err:=attachValueForShape(item,child);if err!=nil{return nil,fail("dictionary value %q: %v",k,err)};values[k]=v}};return values,nil
  default:return value,nil
  }
 }

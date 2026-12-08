@@ -3,6 +3,7 @@ mod lsp;
 mod source_map;
 mod trace;
 mod rewind;
+mod reports;
 
 use buffer::SourceBuffer;
 use gpui::{
@@ -21,6 +22,7 @@ use std::{
 };
 use trace::{JsonlDecoder, TraceMessage, TraceState};
 use rewind::{RunHistory, RunRecord};
+use reports::{ReportKind, ReportOutput, ReportState};
 
 struct Studio {
     focus_handle: FocusHandle,
@@ -39,6 +41,7 @@ struct Studio {
     llvm_success: Option<bool>,
     history: RunHistory,
     active_run: Option<ActiveRun>,
+    reports: ReportState,
 }
 
 impl Studio {
@@ -64,6 +67,7 @@ impl Studio {
                     llvm_success: None,
                     history,
                     active_run: None,
+                    reports: ReportState::default(),
                 }
             }
             Err(error) => {
@@ -86,6 +90,7 @@ impl Studio {
                     llvm_success: None,
                     history,
                     active_run: None,
+                    reports: ReportState::default(),
                 }
             }
         }
@@ -229,6 +234,61 @@ impl Studio {
     fn rewind_newer(&mut self, cx: &mut Context<Self>) {
         self.restore_selected_run(1);
         cx.notify();
+    }
+
+    fn run_report(&mut self, kind: ReportKind, cx: &mut Context<Self>) {
+        let path = match self.buffer.save() {
+            Ok(path) => path.to_path_buf(),
+            Err(error) => {
+                self.reports.fail(kind, format!("Save before report failed: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        self.reports.mark_loading(kind);
+        if kind == ReportKind::Race {
+            self.reports.race_drawer_open = true;
+        }
+        let executable = env::var_os("TELL_NATIVE_EXECUTABLE").unwrap_or_else(|| "tell".into());
+        let (sender, receiver) = async_channel::bounded(1);
+        thread::spawn(move || {
+            let result = run_report_process(executable, kind.command_name(), path);
+            let _ = sender.send_blocking(result);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = receiver.recv().await {
+                let _ = this.update(cx, |view, cx| {
+                    match result {
+                        Ok(report) => view.reports.complete(kind, report),
+                        Err(error) => view.reports.fail(kind, error),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn run_effects_report(&mut self, cx: &mut Context<Self>) {
+        self.run_report(ReportKind::Effects, cx);
+    }
+
+    fn run_jit_report(&mut self, cx: &mut Context<Self>) {
+        self.run_report(ReportKind::JitInspect, cx);
+    }
+
+    fn run_xray_report(&mut self, cx: &mut Context<Self>) {
+        self.run_report(ReportKind::XRay, cx);
+    }
+
+    fn run_race_report(&mut self, cx: &mut Context<Self>) {
+        if self.reports.race_drawer_open {
+            self.reports.race_drawer_open = false;
+            cx.notify();
+        } else {
+            self.run_report(ReportKind::Race, cx);
+        }
     }
 
     fn run_llvm_current(&mut self, cx: &mut Context<Self>) {
@@ -436,6 +496,37 @@ impl Studio {
 
 struct ActiveRun { path: PathBuf, source: String, started_at_unix_ms: u128 }
 
+fn run_report_process(
+    executable: std::ffi::OsString,
+    command_name: &'static str,
+    path: PathBuf,
+) -> Result<ReportOutput, String> {
+    let output = Command::new(executable)
+        .arg(command_name)
+        .arg("--json")
+        .arg(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("could not start tell {command_name}: {error}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    match serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+        Ok(document) => Ok(ReportOutput { document, exit_code: output.status.code(), stderr }),
+        Err(error) => {
+            let detail = if stderr.is_empty() {
+                String::from_utf8_lossy(&output.stdout).trim().to_string()
+            } else { stderr };
+            if detail.is_empty() {
+                Err(format!("tell {command_name} did not emit JSON ({error})"))
+            } else {
+                Err(format!("tell {command_name}: {detail}"))
+            }
+        }
+    }
+}
+
+
 struct EngineRun {
     status: String,
     stdout: Vec<u8>,
@@ -614,6 +705,10 @@ impl Render for Studio {
         let run_llvm = Self::toolbar_button("Run LLVM", |this, cx| this.run_llvm_current(cx), cx);
         let rewind_older = Self::toolbar_button("Rewind ←", |this, cx| this.rewind_older(cx), cx);
         let rewind_newer = Self::toolbar_button("Rewind →", |this, cx| this.rewind_newer(cx), cx);
+        let effects_report = Self::toolbar_button("Effects", |this, cx| this.run_effects_report(cx), cx);
+        let jit_report = Self::toolbar_button("JIT Inspect", |this, cx| this.run_jit_report(cx), cx);
+        let xray_report = Self::toolbar_button("X-Ray", |this, cx| this.run_xray_report(cx), cx);
+        let race_report = Self::toolbar_button("Race Engines", |this, cx| this.run_race_report(cx), cx);
         let file_name = self.buffer.path().display().to_string();
         let editor_text = self.buffer.editor_text();
         let mut editor_rows = div().flex().flex_col().gap_1();
@@ -643,6 +738,10 @@ impl Render for Studio {
                         .text_color(rgb(0x8fd4b2))
                         .child(lens),
                 );
+            }
+            let footprint = self.reports.effects_for_line(line_number);
+            if !footprint.is_empty() {
+                row = row.child(div().text_xs().text_color(rgb(0xe9ae77)).child(footprint));
             }
             editor_rows = editor_rows.child(row);
         }
@@ -705,6 +804,27 @@ impl Render for Studio {
                 .border_color(rgb(0x35465b)).bg(rgb(0x172231))
                 .child(div().text_xs().text_color(rgb(0xbac8d8)).child("RUN REWIND · PERSISTED HISTORY / STATEMENT DIFF"))
                 .child(div().text_sm().child(self.history.panel_text())))
+            .child(div().flex().gap_2().child(effects_report).child(jit_report).child(xray_report).child(race_report))
+            .child(div().h(px(74.)).p_2().rounded_md().border_1()
+                .border_color(rgb(0x35465b)).bg(rgb(0x172231))
+                .child(div().text_xs().text_color(rgb(0xe9ae77)).child("FAILURE FOOTPRINT · EFFECTS"))
+                .child(div().text_sm().child(self.reports.effects_panel_text())))
+            .child(div().h(px(74.)).p_2().rounded_md().border_1()
+                .border_color(rgb(0x35465b)).bg(rgb(0x172231))
+                .child(div().text_xs().text_color(rgb(0xbac8d8)).child("ADAPTIVE JIT · FUNCTION TIERS"))
+                .child(div().text_sm().child(self.reports.jit_panel_text())))
+            .child(div().h(px(92.)).p_2().rounded_md().border_1()
+                .border_color(rgb(0x35465b)).bg(rgb(0x172231))
+                .child(div().text_xs().text_color(rgb(0xbac8d8)).child("FOREIGN SIGNATURE INSPECTOR · ALIAS.MEMBER"))
+                .child(div().text_sm().child(self.reports.xray_panel_text())))
+            .child(if self.reports.race_drawer_open {
+                div().h(px(112.)).p_2().rounded_md().border_1()
+                    .border_color(rgb(0x9f8460)).bg(rgb(0x26231d))
+                    .child(div().text_xs().text_color(rgb(0xe9c38f)).child("RACE ENGINES · CONFORMANCE LEADERBOARD"))
+                    .child(div().text_sm().child(self.reports.race_panel_text()))
+            } else {
+                div().h(px(24.)).text_xs().text_color(rgb(0x9aa9bd)).child("Race leaderboard closed · select Race Engines to run and open")
+            })
             .child(div().h(px(92.)).p_2().rounded_md().border_1()
                 .border_color(rgb(0x263449)).bg(rgb(0x0c121b))
                 .child(div().text_xs().text_color(rgb(0x9aa9bd)).child(self.lsp_status.clone()))
