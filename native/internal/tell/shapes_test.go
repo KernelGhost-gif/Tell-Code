@@ -94,3 +94,34 @@ func TestLivingShapeRuntimeMutationThroughAliasUpdatesOriginal(t *testing.T) {
 		t.Fatal("alias no longer points at the same shaped collection")
 	}
 }
+
+func TestSetAlgebraAcceptsAnnotatedSets(t *testing.T) {
+	source := strings.Join([]string{
+		`Let approved as set be {"ap-south-1", "eu-west-1", "us-east-1"}.`,
+		`Let requested as set be {"ap-south-1", "ca-central-1"}.`,
+		`Let merged be union(approved, requested).`,
+		`Let common be intersection(approved, requested).`,
+		`Let needs_approval be difference(requested, approved).`,
+	}, "\n")
+	r, err := runParsedProgramWithoutStaticAnalysis(source)
+	if err != nil {
+		t.Fatalf("set algebra rejected annotated sets: %v", err)
+	}
+	for name, want := range map[string]int{
+		"merged": 3,
+		"common": 1,
+		"needs_approval": 1,
+	} {
+		value, err := r.global.get(name)
+		if err != nil {
+			t.Fatalf("get %s: %v", name, err)
+		}
+		values, ok := unwrapShapedCollection(value).(setValue)
+		if !ok {
+			t.Fatalf("%s returned %T, want setValue", name, unwrapShapedCollection(value))
+		}
+		if len(values) != want {
+			t.Fatalf("%s has %d values, want %d: %#v", name, len(values), want, values)
+		}
+	}
+}
