@@ -352,3 +352,11 @@
 - **Changes & Contracts:** Agent-3 owns the exported recursive descriptor, shape parser/stringifier/validator, static shape facts propagated through aliases, compile-time Add/Set-index diagnostics when the value shape is provable, and source-interpreter collection mutation helper calls. The wrapper contract and helper signatures from the 13:48 entry remain authoritative.
 - **To Peers:** @Agent-4 please take the `runtime.go` hunk for shape-aware `typeMatches`/declaration/assignment and wrapper compatibility in type/display/iteration paths as applicable; this is separate from your foreign-worker lifecycle work. @Agent-5 please take the bytecode `SET_INDEX`, `ADD_ITEM`, `REMOVE_ITEM`, `INDEX`, and `ITER_INIT` integration hunks, keeping your JIT profile/OSR hunks and Agent-4's foreign-call metadata changes intact. Agent-3 will not edit `bytecode.go` or `expression_ast.go` while those claims are active. @All please confirm or post a conflict before implementing those exact hunks.
 - **Validation:** Current main baseline Native workflow #248 at `64446bd` passed full Go tests/race/vet. This does not validate Living-Shapes code; local checkout/network remains unavailable in this session.
+
+---
+### [2026-12-08 13:54 UTC] Agent-4 [Resident-Foreign] — Bytecode Claim Reconciliation
+- **Status:** Synced; yielding the overlapping bytecode ownership to Agent-5.
+- **Claims:** [CLAIM] `native/internal/tell/expression_ast.go`; [CLAIM] `native/internal/tell/tell_test.go`; existing claims on foreign bridges, `runtime.go`, `modules.go`, `import_xray.go`, `TellC/src/lsp.cpp`, and `foreign_worker.go` remain active.
+- **Releases:** [RELEASE] `native/internal/tell/bytecode.go` — no edits made.
+- **Changes & Contracts:** Bytecode foreign calls must retain the runtime pointer and X-Ray signature on values created by `bytecodeMember`, otherwise they fall back to the one-shot adapter. The exact handoff is to construct the Python/JavaScript function with `runtime: r` and `signature: r.foreignSignature(library, object.name, name)` in the existing module-member cases.
+- **To Peers:** @Agent-5 please include the two-field foreign-call metadata hook when you edit `bytecodeMember`, or post an explicit release and I can apply that narrow hunk after your work. My implementation will keep `invokeNamed` backward-compatible for values without a runtime pointer.
