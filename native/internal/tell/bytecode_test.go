@@ -624,20 +624,20 @@ func TestBytecodeRuntimeDiagnosticsMatchInterpreterAcrossEngines(t *testing.T) {
 		message  string
 		maxDepth int
 	}{
-		{name: "division operator span", filename: "conformance.tell", source: "Say 10 divided by 0.\\n", line: 1, column: 8, message: "division by zero"},
-		{name: "constant reassignment statement span", filename: "conformance.tell", source: "Let constant answer be 42.\\nSet answer to 43.\\n", line: 2, column: 1, message: "constant \\"answer\\" cannot be reassigned"},
-		{name: "assertion statement span", filename: "conformance.tell", source: "Check that false.\\n", line: 1, column: 1, message: "check failed: false"},
-		{name: "foreign member call span", filename: "conformance.tell", source: "Use the csv library.\\nSay csv.stringify([[\\"answer\\", 42]]).\\n", line: 2, column: 18, message: "csv.stringify row 1 must contain only text"},
-		{name: "built-in call span", filename: "conformance.tell", source: "Say map(42, [1, 2]).\\n", line: 1, column: 8, message: "map expects a function as its first argument"},
-		{name: "multiple assignment statement span", filename: "conformance.tell", source: "Let first, second be [10, 20].\\nSet first, second to [30].\\n", line: 2, column: 1, message: "multiple assignment expected 2 values, got 1"},
-		{name: "multiple assignment value type span", filename: "conformance.tell", source: "Let first, second be 10.\\n", line: 1, column: 1, message: "multiple assignment expects a list or tuple"},
-		{name: "missing function argument call span", filename: "conformance.tell", source: "To combine with required and optional defaulting to 1:\\n    Give back required plus optional.\\nEnd function.\\nSay combine().\\n", line: 4, column: 12, message: "\\"combine\\" is missing argument \\"required\\""},
-		{name: "named variadic argument call span", filename: "conformance.tell", source: "To collect with all remaining values as rest:\\n    Give back rest.\\nEnd function.\\nSay collect(rest=[1, 2]).\\n", line: 4, column: 12, message: "\\"collect\\" variadic parameter \\"rest\\" cannot be supplied by name"},
-		{name: "for each destructuring header span", filename: "conformance.tell", source: "For each first, second in [[1]]:\\n    Say first.\\nEnd loop.\\n", line: 1, column: 1, message: "for each expects 2 values, got 1"},
-		{name: "runtime-v1 division filename", filename: "division-zero.tell", source: "Say 10 divided by 0.\\n", line: 1, column: 8, message: "division by zero"},
-		{name: "null member operator span and message", filename: "null-member.tell", source: "Let value be nothing.\\nSay value.name.\\n", line: 2, column: 10, message: "cannot access member on nothing"},
-		{name: "recursive call span and message", filename: "recursion-limit.tell", source: "To recurse with n:\\n    Give back recurse(n plus 1).\\nEnd function.\\nSay recurse(0).\\n", line: 2, column: 22, message: "maximum function call depth exceeded", maxDepth: 8},
-		{name: "name expression span", filename: "name-error.tell", source: "Say missing_name.\\n", line: 1, column: 5, message: "I don't know what \\"missing_name\\" means. Did you define it first?"},
+		{name: "division operator span", filename: "conformance.tell", source: "Say 10 divided by 0.\n", line: 1, column: 8, message: "division by zero"},
+		{name: "constant reassignment statement span", filename: "conformance.tell", source: "Let constant answer be 42.\nSet answer to 43.\n", line: 2, column: 1, message: "constant \"answer\" cannot be reassigned"},
+		{name: "assertion statement span", filename: "conformance.tell", source: "Check that false.\n", line: 1, column: 1, message: "check failed: false"},
+		{name: "foreign member call span", filename: "conformance.tell", source: "Use the csv library.\nSay csv.stringify([[\"answer\", 42]]).\n", line: 2, column: 18, message: "csv.stringify row 1 must contain only text"},
+		{name: "built-in call span", filename: "conformance.tell", source: "Say map(42, [1, 2]).\n", line: 1, column: 8, message: "map expects a function as its first argument"},
+		{name: "multiple assignment statement span", filename: "conformance.tell", source: "Let first, second be [10, 20].\nSet first, second to [30].\n", line: 2, column: 1, message: "multiple assignment expected 2 values, got 1"},
+		{name: "multiple assignment value type span", filename: "conformance.tell", source: "Let first, second be 10.\n", line: 1, column: 1, message: "multiple assignment expects a list or tuple"},
+		{name: "missing function argument call span", filename: "conformance.tell", source: "To combine with required and optional defaulting to 1:\n    Give back required plus optional.\nEnd function.\nSay combine().\n", line: 4, column: 12, message: "\"combine\" is missing argument \"required\""},
+		{name: "named variadic argument call span", filename: "conformance.tell", source: "To collect with all remaining values as rest:\n    Give back rest.\nEnd function.\nSay collect(rest=[1, 2]).\n", line: 4, column: 12, message: "\"collect\" variadic parameter \"rest\" cannot be supplied by name"},
+		{name: "for each destructuring header span", filename: "conformance.tell", source: "For each first, second in [[1]]:\n    Say first.\nEnd loop.\n", line: 1, column: 1, message: "for each expects 2 values, got 1"},
+		{name: "runtime-v1 division filename", filename: "division-zero.tell", source: "Say 10 divided by 0.\n", line: 1, column: 8, message: "division by zero"},
+		{name: "null member operator span and message", filename: "null-member.tell", source: "Let value be nothing.\nSay value.name.\n", line: 2, column: 10, message: "cannot access member on nothing"},
+		{name: "recursive call span and message", filename: "recursion-limit.tell", source: "To recurse with n:\n    Give back recurse(n plus 1).\nEnd function.\nSay recurse(0).\n", line: 2, column: 22, message: "maximum function call depth exceeded", maxDepth: 8},
+		{name: "name expression span", filename: "name-error.tell", source: "Say missing_name.\n", line: 1, column: 5, message: "I don't know what \"missing_name\" means. Did you define it first?"},
 	}
 
 	engines := []string{"interp", "auto"}
