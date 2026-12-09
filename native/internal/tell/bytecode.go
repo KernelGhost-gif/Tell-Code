@@ -24,11 +24,13 @@ type BytecodeInstruction struct {
 	Jump     int      `json:"jump,omitempty"`
 	ArgNames []string `json:"argument_names,omitempty"`
 	Line     int      `json:"line"`
+	Column   int      `json:"column,omitempty"`
 }
 
 // BytecodeProgram is the versioned on-disk representation emitted by Compile.
 type BytecodeProgram struct {
-	Format       string                `json:"format"`
+	Format         string                `json:"format"`
+	SourceFilename string                `json:"source_filename,omitempty"`
 	Instructions []BytecodeInstruction `json:"instructions"`
 	Functions    []BytecodeFunction    `json:"functions,omitempty"`
 	Classes      []BytecodeClass       `json:"classes,omitempty"`
@@ -44,6 +46,7 @@ type BytecodeModule struct {
 // BytecodeFunction stores a separately compiled function body and its signature.
 type BytecodeFunction struct {
 	Name           string                `json:"name"`
+	SourceFilename string                `json:"source_filename,omitempty"`
 	Parameters     []string              `json:"parameters"`
 	ParameterTypes []string              `json:"parameter_types,omitempty"`
 	ReturnType     string                `json:"return_type,omitempty"`
@@ -66,6 +69,7 @@ type BytecodeClass struct {
 type bytecodeCompiler struct {
 	code          []BytecodeInstruction
 	line          int
+	column        int
 	loops         []bytecodeLoop
 	functions     *[]BytecodeFunction
 	classes       *[]BytecodeClass
@@ -86,7 +90,7 @@ type bytecodeLoop struct {
 }
 
 func (c *bytecodeCompiler) emit(op string) int {
-	c.code = append(c.code, BytecodeInstruction{Op: op, Line: c.line})
+	c.code = append(c.code, BytecodeInstruction{Op: op, Line: c.line, Column: c.column})
 	return len(c.code) - 1
 }
 
@@ -110,6 +114,10 @@ func Compile(source, filename string) ([]byte, error) {
 	delete(context.moduleLoading, rootFilename)
 	if err != nil {
 		return nil, err
+	}
+	program.SourceFilename = filename
+	for index := range program.Functions {
+		program.Functions[index].SourceFilename = filename
 	}
 	paths := make([]string, 0, len(context.moduleCache))
 	for path := range context.moduleCache {
@@ -142,7 +150,7 @@ func (context *bytecodeCompiler) compileProgram(source, filename string) (Byteco
 		return BytecodeProgram{}, err
 	}
 	c.emit("HALT")
-	program := BytecodeProgram{Format: bytecodeFormat, Instructions: c.code, Functions: functions, Classes: classes}
+	program := BytecodeProgram{Format: bytecodeFormat, SourceFilename: filename, Instructions: c.code, Functions: functions, Classes: classes}
 	if err := validateBytecode(program.Instructions, "HALT", len(program.Functions), len(program.Classes), false); err != nil {
 		return BytecodeProgram{}, err
 	}
@@ -163,6 +171,7 @@ func (context *bytecodeCompiler) compileProgram(source, filename string) (Byteco
 func (c *bytecodeCompiler) statements(nodes []node) error {
 	for _, statement := range nodes {
 		c.line = statement.line
+		c.column = statement.column
 		switch statement.kind {
 		case "function":
 			index, err := c.compileFunction(statement.name, statement.params, statement.paramTypes, statement.returnType, statement.body, false)
@@ -325,7 +334,7 @@ func (c *bytecodeCompiler) compileFunction(name string, params, parameterTypes [
 			return 0, fail("invalid default for parameter %q in %s: %v", parameterName, name, err)
 		}
 		defaultCompiler.emit("RETURN")
-		defaultFunction := BytecodeFunction{Name: name + " default " + parameterName, Instructions: defaultCompiler.code}
+		defaultFunction := BytecodeFunction{Name: name + " default " + parameterName, SourceFilename: c.filename, Instructions: defaultCompiler.code}
 		defaultFunctions[index] = len(*c.functions)
 		*c.functions = append(*c.functions, defaultFunction)
 		hasDefaults = true
@@ -336,7 +345,7 @@ func (c *bytecodeCompiler) compileFunction(name string, params, parameterTypes [
 	}
 	functionCompiler.emit("PUSH")
 	functionCompiler.emit("RETURN")
-	function := BytecodeFunction{Name: name, Parameters: parameterNames, ParameterTypes: append([]string(nil), parameterTypes...), ReturnType: returnType, Variadic: max(variadicIndex, 0), HasVariadic: variadicIndex >= 0, Receiver: receiver, Instructions: functionCompiler.code}
+	function := BytecodeFunction{Name: name, SourceFilename: c.filename, Parameters: parameterNames, ParameterTypes: append([]string(nil), parameterTypes...), ReturnType: returnType, Variadic: max(variadicIndex, 0), HasVariadic: variadicIndex >= 0, Receiver: receiver, Instructions: functionCompiler.code}
 	if hasDefaults {
 		function.Defaults = defaultFunctions
 	}
@@ -866,7 +875,7 @@ func foldBytecodeExpression(expr expression) expression {
 				return bytecodeConstantExpression{value: result}
 			}
 		}
-		return unaryExpression{operator: value.operator, operand: operand}
+		return unaryExpression{operator: value.operator, operand: operand, line: value.line, column: value.column}
 	case binaryExpression:
 		left := foldBytecodeExpression(value.left)
 		right := foldBytecodeExpression(value.right)
@@ -882,7 +891,7 @@ func foldBytecodeExpression(expr expression) expression {
 					return bytecodeConstantExpression{value: truthy(rightValue)}
 				}
 			}
-			return binaryExpression{operator: value.operator, left: left, right: right}
+			return binaryExpression{operator: value.operator, left: left, right: right, line: value.line, column: value.column}
 		}
 		if leftConstant && rightConstant {
 			if leftText, ok := leftValue.(string); ok && strings.ContainsAny(leftText, "{}") {
@@ -924,7 +933,7 @@ func foldBytecodeExpression(expr expression) expression {
 		}
 		return dictionaryExpression{keys: keys, values: values}
 	case memberExpression:
-		return memberExpression{value: foldBytecodeExpression(value.value), member: value.member}
+		return memberExpression{value: foldBytecodeExpression(value.value), member: value.member, line: value.line, column: value.column}
 	case indexExpression:
 		value.value = foldBytecodeExpression(value.value)
 		if value.index != nil {
@@ -976,7 +985,50 @@ func bytecodeLiteralValue(expr expression) (any, bool) {
 	}
 }
 
+func bytecodeExpressionPosition(expr expression) (int, int) {
+	switch value := expr.(type) {
+	case literalExpression:
+		return value.token.line, value.token.column
+	case nameExpression:
+		return value.line, value.column
+	case unaryExpression:
+		return value.line, value.column
+	case binaryExpression:
+		return value.line, value.column
+	case conditionalExpression:
+		return value.line, value.column
+	case callExpression:
+		return value.line, value.column
+	case memberExpression:
+		return value.line, value.column
+	case indexExpression:
+		return value.line, value.column
+	case listExpression:
+		if len(value.items) > 0 {
+			return bytecodeExpressionPosition(value.items[0])
+		}
+	case tupleExpression:
+		if len(value.items) > 0 {
+			return bytecodeExpressionPosition(value.items[0])
+		}
+	case setExpression:
+		if len(value.items) > 0 {
+			return bytecodeExpressionPosition(value.items[0])
+		}
+	case dictionaryExpression:
+		if len(value.keys) > 0 {
+			return bytecodeExpressionPosition(value.keys[0])
+		}
+	}
+	return 0, 0
+}
+
 func (c *bytecodeCompiler) compileExpression(expr expression) error {
+	previousLine, previousColumn := c.line, c.column
+	if line, column := bytecodeExpressionPosition(expr); line > 0 && column > 0 {
+		c.line, c.column = line, column
+	}
+	defer func() { c.line, c.column = previousLine, previousColumn }()
 	switch value := expr.(type) {
 	case literalExpression:
 		instruction := c.emit("PUSH")
@@ -1207,7 +1259,11 @@ func RunBytecodeWithEngine(data []byte, filename string, input io.Reader, output
 		assignBytecodeJITKeys(&module, filename+"::"+path)
 		compiledModules[path] = module
 	}
-	r := newRuntime(filename, input, output, limits)
+	sourceFilename := strings.TrimSpace(program.SourceFilename)
+	if sourceFilename == "" {
+		sourceFilename = filename
+	}
+	r := newRuntime(sourceFilename, input, output, limits)
 	r.bytecodeModules = compiledModules
 	r.executionEngine = engine
 	r.jitHotThreshold = hotThreshold
@@ -1468,6 +1524,17 @@ func verifyBytecodeStack(instructions []BytecodeInstruction) error {
 		}
 	}
 	return nil
+}
+
+func bytecodeInstructionError(r *runtime, instruction BytecodeInstruction, err error) error {
+	if err == nil {
+		return nil
+	}
+	column := instruction.Column
+	if column < 1 {
+		column = 1
+	}
+	return withSourceLocation(err, r.filename, instruction.Line, column)
 }
 
 func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functions []BytecodeFunction, classes []BytecodeClass) (any, error) {
@@ -1813,7 +1880,11 @@ func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functio
 			previousGlobal, previousFilename := r.global, r.filename
 			moduleEnvironment := newEnv(previousGlobal)
 			r.global = moduleEnvironment
-			r.filename = modulePath
+			moduleFilename := strings.TrimSpace(moduleProgram.SourceFilename)
+			if moduleFilename == "" {
+				moduleFilename = modulePath
+			}
+			r.filename = moduleFilename
 			_, err = executeBytecodeCode(r, moduleProgram.Instructions, moduleProgram.Functions, moduleProgram.Classes)
 			r.global, r.filename = previousGlobal, previousFilename
 			if err == nil {
@@ -2001,7 +2072,7 @@ func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functio
 		case "RETURN":
 			value, returnErr := pop()
 			if returnErr != nil {
-				return nil, fail("%s:%d: %v", r.filename, instruction.Line, returnErr)
+				return nil, bytecodeInstructionError(r, instruction, returnErr)
 			}
 			return value, nil
 		default:
@@ -2015,10 +2086,11 @@ func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functio
 					return nil, fail("invalid stack state while handling bytecode error")
 				}
 				stack = stack[:handler.stackHeight]
-				r.global.set("error_message", fail("%s:%d: %v", r.filename, instruction.Line, err).Error())
+				locatedErr := bytecodeInstructionError(r, instruction, err)
+				r.global.set("error_message", locatedErr.Error())
 				next = handler.handler
 			} else {
-				return nil, fail("%s:%d: %v", r.filename, instruction.Line, err)
+				return nil, bytecodeInstructionError(r, instruction, err)
 			}
 		}
 		pc = next
@@ -2082,9 +2154,14 @@ func callBytecodeFunction(r *runtime, function BytecodeFunction, closure *env, f
 		return nil, fail("method %q needs an instance receiver", function.Name)
 	}
 	if r.callDepth >= r.limits.MaxFunctionCallDepth {
-		return nil, fail("maximum function call depth (%d) exceeded", r.limits.MaxFunctionCallDepth)
+		return nil, fail("maximum function call depth exceeded")
 	}
 	r.callDepth++
+	previousFilename := r.filename
+	if sourceFilename := strings.TrimSpace(function.SourceFilename); sourceFilename != "" {
+		r.filename = sourceFilename
+	}
+	defer func() { r.filename = previousFilename }()
 	defer func() { r.callDepth-- }()
 	local := newEnv(closure)
 	for name, value := range bindings {
@@ -2262,6 +2339,8 @@ func bytecodeMember(r *runtime, value any, name string, functions []BytecodeFunc
 			}), nil
 		}
 		return nil, fail("%s has no member %q", object.class.name, name)
+	case nil:
+		return nil, fail("cannot access member on nothing")
 	default:
 		return nil, fail("this value has no member %q", name)
 	}
