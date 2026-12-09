@@ -2,6 +2,7 @@ package tell
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -79,6 +80,7 @@ type bytecodeCompiler struct {
 	tryDepth      int
 	filename      string
 	rootDirectory string
+	statementSource string
 	moduleCache   map[string]BytecodeProgram
 	moduleLoading map[string]bool
 }
@@ -172,6 +174,12 @@ func (c *bytecodeCompiler) statements(nodes []node) error {
 	for _, statement := range nodes {
 		c.line = statement.line
 		c.column = statement.column
+		previousSource := c.statementSource
+		c.statementSource = statement.text
+		if statement.kind == "if" || statement.kind == "while" || statement.kind == "repeat" || statement.kind == "for" {
+			c.statementSource = statement.condition
+			c.column += statement.conditionColumnOffset
+		}
 		switch statement.kind {
 		case "function":
 			index, err := c.compileFunction(statement.name, statement.params, statement.paramTypes, statement.returnType, statement.body, false)
@@ -307,6 +315,7 @@ func (c *bytecodeCompiler) statements(nodes []node) error {
 		default:
 			return fail("cannot compile %s blocks yet (line %d)", statement.kind, statement.line)
 		}
+		c.statementSource = previousSource
 	}
 	return nil
 }
@@ -840,10 +849,17 @@ func parseBytecodeExpression(source string) (expression, error) {
 }
 
 func (c *bytecodeCompiler) expression(source string) error {
-	expr, err := parseBytecodeExpression(source)
-	if err != nil {
-		return err
+	expressionText := strings.TrimSpace(source)
+	line, column := c.line, c.column
+	if line < 1 { line = 1 }
+	if column < 1 { column = 1 }
+	if c.statementSource != "" {
+		if offset := strings.LastIndex(c.statementSource, expressionText); offset >= 0 {
+			column += len([]rune(c.statementSource[:offset]))
+		}
 	}
+	expr, err := parseTellExpressionAt(expressionText, line, column)
+	if err != nil { return err }
 	return c.compileExpression(foldBytecodeExpression(expr))
 }
 
@@ -895,10 +911,10 @@ func foldBytecodeExpression(expr expression) expression {
 		}
 		if leftConstant && rightConstant {
 			if leftText, ok := leftValue.(string); ok && strings.ContainsAny(leftText, "{}") {
-				return binaryExpression{operator: value.operator, left: left, right: right}
+				return binaryExpression{operator: value.operator, left: left, right: right, line: value.line, column: value.column}
 			}
 			if rightText, ok := rightValue.(string); ok && strings.ContainsAny(rightText, "{}") {
-				return binaryExpression{operator: value.operator, left: left, right: right}
+				return binaryExpression{operator: value.operator, left: left, right: right, line: value.line, column: value.column}
 			}
 			if result, err := applyBinary(value.operator, leftValue, rightValue); err == nil {
 				if resultText, ok := result.(string); !ok || !strings.ContainsAny(resultText, "{}") {
@@ -906,7 +922,7 @@ func foldBytecodeExpression(expr expression) expression {
 				}
 			}
 		}
-		return binaryExpression{operator: value.operator, left: left, right: right}
+		return binaryExpression{operator: value.operator, left: left, right: right, line: value.line, column: value.column}
 	case listExpression:
 		items := make([]expression, len(value.items))
 		for index, item := range value.items {
@@ -2086,8 +2102,10 @@ func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functio
 					return nil, fail("invalid stack state while handling bytecode error")
 				}
 				stack = stack[:handler.stackHeight]
-				locatedErr := bytecodeInstructionError(r, instruction, err)
-				r.global.set("error_message", locatedErr.Error())
+				var message string
+				var tellErr *Error
+				if errors.As(err, &tellErr) { message = tellErr.Message } else { message = err.Error() }
+				r.global.set("error_message", message)
 				next = handler.handler
 			} else {
 				return nil, bytecodeInstructionError(r, instruction, err)
