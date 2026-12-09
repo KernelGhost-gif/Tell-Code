@@ -2102,10 +2102,8 @@ func executeBytecodeCode(r *runtime, instructions []BytecodeInstruction, functio
 					return nil, fail("invalid stack state while handling bytecode error")
 				}
 				stack = stack[:handler.stackHeight]
-				var message string
-				var tellErr *Error
-				if errors.As(err, &tellErr) { message = tellErr.Message } else { message = err.Error() }
-				r.global.set("error_message", message)
+				locatedErr := bytecodeInstructionError(r, instruction, err)
+				r.global.set("error_message", locatedErr.Error())
 				next = handler.handler
 			} else {
 				return nil, bytecodeInstructionError(r, instruction, err)

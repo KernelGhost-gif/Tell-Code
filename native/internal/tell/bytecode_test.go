@@ -345,7 +345,7 @@ If something goes wrong:
 End try.`,
 	} {
 		got := runCompiled(t, source)
-		if !strings.Contains(got, "compiled.tbc:") || (!strings.Contains(got, "division by zero") && !strings.Contains(got, "custom failure")) {
+		if !strings.Contains(got, "compiled.tell:") || (!strings.Contains(got, "division by zero") && !strings.Contains(got, "custom failure")) {
 			t.Fatalf("handler did not receive the Tell error message: %q", got)
 		}
 		if strings.Contains(got, "unreachable") {
