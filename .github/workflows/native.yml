@@ -132,7 +132,7 @@ jobs:
               assert finished["type"] == "run.finished", (filename, events[-1])
               if kind == "error":
                   assert result.returncode != 0 and finished.get("success") is False, (filename, result.returncode)
-                  failing = [event for event in events if event["type"] == "statement" and event.get("line") == 3]
+                  failing = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
                   assert len(failing) == 1 and len(failing[0].get("loop_path", [])) == 2, (filename, failing)
               else:
                   assert result.returncode == 0 and finished.get("success") is True, (filename, result.stderr)
@@ -141,7 +141,7 @@ jobs:
                   assert len(body) == 4 and all(len(event.get("loop_path", [])) == 2 for event in body), body
                   assert body[0]["loop_path"][1]["loop_id"] == body[2]["loop_path"][1]["loop_id"], body
               elif kind == "mutation":
-                  event = next(event for event in events if event["type"] == "statement" and event.get("line") == 2)
+                  event = next(event for event in events if event["type"] == "statement" and event.get("line") == 3)
                   change = next(change for change in event["changes"] if change["name"] == "items")
                   assert change["kind"] == "changed" and change["before"]["shape"]["length"] == change["after"]["shape"]["length"], change
                   assert change["before"]["fingerprint"] != change["after"]["fingerprint"], change
@@ -149,11 +149,11 @@ jobs:
                   outer = [event for event in events if event["type"] == "stdout" and event.get("text") == "outer\\n"]
                   assert len(outer) == 2 and all(len(event.get("loop_path", [])) == 1 for event in outer), outer
               elif kind == "continue":
-                  skipped = [event for event in events if event["type"] == "statement" and event.get("line") == 2]
+                  skipped = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
                   assert [event["iteration"] for event in skipped] == [1, 2, 3], skipped
-                  assert not any(event.get("line") == 3 for event in events if event["type"] == "statement"), events
+                  assert not any(event.get("line") == 5 for event in events if event["type"] == "statement"), events
               elif kind == "break":
-                  stop = [event for event in events if event["type"] == "statement" and event.get("line") == 2]
+                  stop = [event for event in events if event["type"] == "statement" and event.get("line") == 3]
                   outside = [event for event in events if event["type"] == "stdout" and event.get("text") == "outside\\n"]
                   assert len(stop) == 1 and stop[0]["iteration"] == 1, stop
                   assert len(outside) == 1 and not outside[0].get("loop_path"), outside
