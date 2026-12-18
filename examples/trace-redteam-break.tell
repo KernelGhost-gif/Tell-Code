@@ -1,0 +1,5 @@
+# Break must end the loop and remove its loop coordinates from later output.
+Repeat 3 times:
+    Stop this loop.
+End repeat.
+Say "outside".

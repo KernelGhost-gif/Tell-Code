@@ -1,0 +1,7 @@
+# The empty inner loop must not leak into the following outer-loop event.
+Repeat 2 times:
+    For each item in []:
+        Say item.
+    End loop.
+    Say "outer".
+End repeat.
