@@ -357,6 +357,13 @@ impl Studio {
             return String::new();
         };
         let mut parts = Vec::new();
+        if !event.loop_path.is_empty() {
+            parts.push(event.loop_path.iter()
+                .map(|position| format!("loop#{} iteration {}",position.loop_id,position.iteration))
+                .collect::<Vec<_>>().join(" / "));
+        } else if let (Some(loop_id),Some(iteration))=(event.loop_id,event.iteration) {
+            parts.push(format!("loop#{loop_id} iteration {iteration}"));
+        }
         for binding in event.bindings.iter().take(6) {
             let shape = binding.shape.as_ref().map(|shape| {
                 let element = shape
@@ -375,6 +382,11 @@ impl Studio {
                 binding.name, binding.value_type, binding.value, shape
             ));
         }
+        for change in event.changes.iter().take(4) {
+            let before=change.before.as_ref().map(|binding|binding.value.as_str()).unwrap_or("<absent>");
+            let after=change.after.as_ref().map(|binding|binding.value.as_str()).unwrap_or("<removed>");
+            parts.push(format!("Δ {}: {} → {}",change.name,before,after));
+        }
         if let Some(signal) = event.signal.as_deref() {
             parts.push(match event.result.as_deref() {
                 Some(result) => format!("{signal} → {result}"),
@@ -386,8 +398,12 @@ impl Studio {
 
     fn timeline_text(&self) -> String {
         let recent: Vec<String> = self.trace.events.iter().rev().take(8).map(|event| {
-            let location = event.line.map(|line| format!(" L{line}")).unwrap_or_default();
-            format!("#{} {}{}", event.sequence, event.event_type, location)
+            let location=event.line.map(|line|format!(" L{line}")).unwrap_or_default();
+            let loop_position=if let (Some(id),Some(iteration))=(event.loop_id,event.iteration) {
+                format!(" loop#{id}.{iteration}")
+            } else { String::new() };
+            let delta_count=if event.changes.is_empty(){String::new()}else{format!(" Δ{}",event.changes.len())};
+            format!("#{} {}{}{}{}",event.sequence,event.event_type,location,loop_position,delta_count)
         }).collect();
         recent.into_iter().rev().collect::<Vec<_>>().join("   ·   ")
     }

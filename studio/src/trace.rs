@@ -22,6 +22,10 @@ pub struct TraceEvent {
     pub source: Option<String>,
     #[serde(default)]
     pub bindings: Vec<TraceBinding>,
+    #[serde(default)]
+    pub changes: Vec<TraceBindingChange>,
+    #[serde(default)]
+    pub loop_path: Vec<TraceLoopPosition>,
     pub text: Option<String>,
     pub error: Option<String>,
     pub error_kind: Option<String>,
@@ -43,7 +47,24 @@ pub struct TraceBinding {
     #[serde(rename = "type")]
     pub value_type: String,
     pub value: String,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
     pub shape: Option<TraceShape>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceBindingChange {
+    pub name: String,
+    #[serde(rename = "kind")]
+    pub change_kind: String,
+    pub before: Option<TraceBinding>,
+    pub after: Option<TraceBinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceLoopPosition {
+    pub loop_id: u64,
+    pub iteration: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +236,23 @@ mod tests {
     }
 
     #[test]
+    fn decoder_preserves_loop_path_and_binding_changes() {
+        let source = br#"{\"v\":1,\"type\":\"statement\",\"seq\":3,\"line\":4,\"loop_id\":2,\"iteration\":3,\"loop_path\":[{\"loop_id\":1,\"iteration\":2},{\"loop_id\":2,\"iteration\":3}],\"changes\":[{\"name\":\"total\",\"kind\":\"changed\",\"before\":{\"name\":\"total\",\"type\":\"number\",\"value\":\"4\",\"fingerprint\":\"old\"},\"after\":{\"name\":\"total\",\"type\":\"number\",\"value\":\"5\",\"fingerprint\":\"new\"}}]}"#;
+        let mut decoder = JsonlDecoder::default();
+        assert!(decoder.push(source).unwrap().is_empty());
+        let event = decoder.finish().unwrap().unwrap();
+        assert_eq!(event.loop_id, Some(2));
+        assert_eq!(event.iteration, Some(3));
+        assert_eq!(event.loop_path.len(), 2);
+        assert_eq!(event.loop_path[0].iteration, 2);
+        assert_eq!(event.loop_path[1].loop_id, 2);
+        assert_eq!(event.changes.len(), 1);
+        assert_eq!(event.changes[0].change_kind, "changed");
+        assert_eq!(event.changes[0].before.as_ref().unwrap().fingerprint.as_deref(), Some("old"));
+        assert_eq!(event.changes[0].after.as_ref().unwrap().value, "5");
+    }
+
+    #[test]
     fn state_bounds_retained_event_history() {
         let mut state = TraceState::default();
         for sequence in 1..=MAX_TRACE_EVENTS + 10 {
@@ -228,6 +266,8 @@ mod tests {
                 kind: None,
                 source: None,
                 bindings: Vec::new(),
+                changes: Vec::new(),
+                loop_path: Vec::new(),
                 text: None,
                 error: None,
                 error_kind: None,
