@@ -34,6 +34,24 @@ Tell source -> existing parser -> supported statement/expression compiler -> tel
 
 It supports `Let`, `Set`, `Remember` field initialization, output statements, bare expressions, `If`/`Otherwise`, `While`, `Repeat`, `For each`, loop break/continue, `Try`/`If something goes wrong`, `Raise an error saying ...`, recursive embedding of local `.tell` modules, user functions, returns, recursion, named arguments, lexical closures, and the initial class model with constructors, fields, methods, single inheritance, and overrides, plus expressions accepted by the native parser. Repeated module imports share cached module exports in a run. Unsupported statements are rejected. A conservative type-annotation prepass checks expressions with statically known types. A scalar constant-folding pass simplifies safe literal expressions, and a verifier checks instruction references and stack heights across control-flow joins before execution. The compiler still lowers directly from the expression AST to stack bytecode without a distinct typed AST or optimization IR. The Go VM now supports three execution paths: direct source interpretation, AOT lowering to portable `.tbc` bytecode, and an opt-in native JIT tier for a narrow subset of typed numeric functions on Linux/amd64. The JIT caches eligible functions after first use (or after a hot threshold in auto mode); unsupported functions remain in the interpreter. This is not yet native AOT output or a whole-program optimizer.
 
+## Glassline trace and run rewind
+
+The native Go runtime emits a versioned JSONL execution stream. Statement and
+stdout events retain an outer-to-inner loop path with stable per-run loop IDs
+and one-based iteration coordinates. Each statement event compares visible
+bindings before and after execution. Bounded deterministic fingerprints cover
+nested collection contents (not only displayed shape), allowing same-size
+indexed mutations to appear as real deltas. The Rust Studio decoder accepts
+older streams with no loop/delta fields, displays the active loop path and
+binding changes, and uses nested coordinates when comparing repeated statement
+occurrences across saved runs.
+
+Trace data is observational and bounded. It does not preserve arbitrary host
+state, opaque FFI values, or external side effects, and is not a reversible heap
+snapshot. Run Rewind selects persisted completed-run records and compares their
+event histories; it is not instruction-level reverse execution. The Go
+producer remains the source of execution truth.
+
 ## Execution engines
 
 See [Execution Engines](EXECUTION_ENGINES.md) for the portable-bytecode AOT path, native JIT subset, automatic hot-function tiering, platform limits, and benchmark instructions.

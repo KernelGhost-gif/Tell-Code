@@ -34,6 +34,29 @@ tell test examples/basic_test.tell
 
 With no path, the runner discovers `*_test.tell` files recursively below the current directory. A directory argument uses the same pattern; a file argument runs that `.tell` file directly. Each file gets a fresh runtime. Use `Check that expression.` to fail a test when an expectation is false. The runner prints each file's result, includes captured program output for failures, exits `1` when a test fails, a test file cannot be read, or no test files are found, and exits `2` for an invalid path.
 
+## Trace execution
+
+```text
+tell trace --jsonl program.tell
+tell trace --jsonl --max-events 1000 program.tell
+```
+
+The command writes a versioned JSONL event stream to stdout. Events include run
+boundaries, statements, program stdout, and errors. Statement and stdout events
+inside loops carry stable per-run `loop_id` and one-based `iteration` metadata;
+`loop_path` preserves outer-to-inner coordinates for nested loops. Statement
+events include deterministic bounded fingerprints and sorted `changes` records
+(`added`, `changed`, or `removed`) containing before/after binding snapshots.
+Collection fingerprints inspect a bounded prefix and nesting depth so same-size
+list or dictionary mutations remain visible without serializing entire object
+graphs. These are debugger observations, not a security boundary or a complete
+reversible machine-state log. Trace output is capped at 5,000 records by default.
+
+Tell Studio consumes this stream for source-line lenses, the execution timeline,
+and persisted run-to-run comparison. Run Rewind restores a recorded completed-run
+snapshot; it does not replay or resume an in-flight machine state. See
+[Trace and Rewind](TRACE_AND_REWIND.md).
+
 ## Compile and run native bytecode
 
 ```text

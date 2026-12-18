@@ -103,3 +103,12 @@ The following work is on `modernization/0.4-foundation`; it has not been merged 
 - Block terminators accept both documented spellings, with or without a final period, for If, While, Repeat, For each, Function, Try, Constructor, and Class blocks.
 - The native parser preserves the source offset for nested `Else if` and `Otherwise if` condition expressions when formatting diagnostics.
 - Three shared fresh-process fixtures exercise conditional aliases and undotted block endings across loops, functions, classes, constructors, and Try blocks.
+
+
+## 2026-12-18 Glassline causal loop trace
+
+- The Go JSONL trace protocol annotates statement and stdout events with stable per-run loop IDs, one-based iteration, and the complete outer-to-inner nested loop path. While, repeat, and for-each loops publish the same coordinate contract; scoped loop metadata is removed on normal exit and error unwinding.
+- Each traced statement captures visible bindings before and after execution and emits sorted added/changed/removed deltas. Deterministic bounded fingerprints include nested collection contents, so same-shape indexed updates are visible even when collection length and element type do not change.
+- Tell Studio decodes the additive protocol fields while remaining compatible with older streams. Source lenses display loop coordinates and binding deltas; the timeline surfaces iteration and delta counts; Run Rewind keys repeated statements by nested loop coordinates and compares observed fingerprints.
+- Added native tests for nested repeat/for-each paths, while and for-each iteration numbering, same-shape collection mutation, and loop-context cleanup. Added a runnable example and a process-level CI assertion against the built native executable.
+- The protocol remains version 1 because these fields are additive and optional. Fingerprints are bounded observations, not complete object serialization. Tracing does not sandbox execution or reverse external side effects.

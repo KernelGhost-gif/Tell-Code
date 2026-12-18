@@ -1,0 +1,9 @@
+# Nested loop coordinates and same-step binding deltas in Glassline.
+Let total be 0.
+Repeat 2 times:
+    For each increment in [1, 2]:
+        Set total to total plus increment.
+        Say total.
+    End loop.
+End repeat.
+Say total.

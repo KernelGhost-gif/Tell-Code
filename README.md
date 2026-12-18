@@ -271,9 +271,9 @@ TellC is a separate C++17 compiler for a strongly typed Tell dialect. It generat
 
 TellC can call compatible prebuilt C/C++ libraries through C-ABI wrappers. It does not compile arbitrary C++ source or expose C++ classes and templates directly. See [TellC](TellC/README.md) and its [build guide](TellC/docs/BUILDING.md).
 
-### Tell Studio — early desktop editor
+### Tell Studio — Glassline editor
 
-Tell Studio is a Rust/GPUI editor foundation. It currently opens one Tell file, supports basic editing and saving, and runs the file through the native Go CLI. Multi-tab projects, syntax highlighting, diagnostics, undo/redo, LSP integration and debugging remain future work. See [Tell Studio](studio/README.md).
+Tell Studio is a Rust/GPUI single-file editor with native Go execution, optional TellC/LLVM AOT comparison, a TellC language-server connection, and Glassline trace/rewind views. Glassline shows statement-level binding deltas, nested loop iteration paths, output, and persisted run-to-run comparisons. Run Rewind restores completed-run snapshots; it is not instruction-level reverse execution or a sandbox. See [Tell Studio](studio/README.md).
 
 ### Legacy Python runtime
 

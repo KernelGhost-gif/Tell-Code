@@ -82,6 +82,28 @@ jobs:
           print(f"Glassline trace process test passed: {len(events)} JSONL events; stdout={stdout!r}")
           PY
 
+      - name: Verify nested loop causality and binding deltas
+        run: |
+          ./releases/tell-linux-amd64 trace --jsonl examples/glassline-causal-loops.tell > "$RUNNER_TEMP/glassline-loops.jsonl"
+          python - "$RUNNER_TEMP/glassline-loops.jsonl" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()]
+          stdout = "".join(event.get("text", "") for event in events if event["type"] == "stdout")
+          assert stdout == "1\\n3\\n4\\n6\\n6\\n", stdout
+          body = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
+          assert len(body) == 4, body
+          assert [event["loop_path"][0]["iteration"] for event in body] == [1, 1, 2, 2], body
+          assert [event["loop_path"][1]["iteration"] for event in body] == [1, 2, 1, 2], body
+          assert all(event["loop_id"] == event["loop_path"][-1]["loop_id"] for event in body), body
+          assert all(any(change["name"] == "total" and change["kind"] == "changed" for change in event["changes"]) for event in body), body
+          assert body[0]["changes"][0]["before"]["value"] == "0", body[0]
+          assert body[0]["changes"][0]["after"]["value"] == "1", body[0]
+          print(f"Glassline causal loop trace passed: {len(body)} nested iterations")
+          PY
+
       - name: Verify process-level runtime conformance
         run: |
           python scripts/conformance.py --runtime both --fixtures conformance/smoke-v1.json --native-bin releases/tell-linux-amd64
