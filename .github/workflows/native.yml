@@ -93,7 +93,7 @@ jobs:
           events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()]
           stdout = "".join(event.get("text", "") for event in events if event["type"] == "stdout")
           assert stdout == "1\n3\n4\n6\n6\n", stdout
-          body = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
+          body = [event for event in events if event["type"] == "statement" and event.get("line") == 5]
           assert len(body) == 4, body
           assert [event["loop_path"][0]["iteration"] for event in body] == [1, 1, 2, 2], body
           assert [event["loop_path"][1]["iteration"] for event in body] == [1, 2, 1, 2], body
@@ -137,7 +137,7 @@ jobs:
               else:
                   assert result.returncode == 0 and finished.get("success") is True, (filename, result.stderr)
               if kind == "nested":
-                  body = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
+                  body = [event for event in events if event["type"] == "statement" and event.get("line") == 5]
                   assert len(body) == 4 and all(len(event.get("loop_path", [])) == 2 for event in body), body
                   assert body[0]["loop_path"][1]["loop_id"] == body[2]["loop_path"][1]["loop_id"], body
               elif kind == "mutation":
