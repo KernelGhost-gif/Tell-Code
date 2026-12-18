@@ -120,6 +120,7 @@ jobs:
               "trace-redteam-continue.tell": "continue",
               "trace-redteam-break.tell": "break",
               "trace-redteam-error-unwind.tell": "error",
+              "trace-redteam-cyclic-list.tell": "cycle",
           }
           for filename, kind in cases.items():
               result = subprocess.run(
@@ -158,6 +159,11 @@ jobs:
                   outside = [event for event in events if event["type"] == "stdout" and event.get("text") == "outside\n"]
                   assert len(stop) == 1 and stop[0]["iteration"] == 1, stop
                   assert len(outside) == 1 and not outside[0].get("loop_path"), outside
+              elif kind == "cycle":
+                  event = next(event for event in events if event["type"] == "statement" and event.get("line") == 3)
+                  change = next(change for change in event["changes"] if change["name"] == "items")
+                  assert change["kind"] == "changed", change
+                  assert change["before"]["fingerprint"] != change["after"]["fingerprint"], change
           print(f"Glassline red-team CLI suite passed: {len(cases)} adversarial programs")
           PY
 

@@ -112,3 +112,5 @@ The following work is on `modernization/0.4-foundation`; it has not been merged 
 - Tell Studio decodes the additive protocol fields while remaining compatible with older streams. Source lenses display loop coordinates and binding deltas; the timeline surfaces iteration and delta counts; Run Rewind keys repeated statements by nested loop coordinates and compares observed fingerprints.
 - Added native tests for nested repeat/for-each paths, while and for-each iteration numbering, same-shape collection mutation, and loop-context cleanup. Added a runnable example and a process-level CI assertion against the built native executable.
 - The protocol remains version 1 because these fields are additive and optional. Fingerprints are bounded observations, not complete object serialization. Tracing does not sandbox execution or reverse external side effects.
+
+- Added a cyclic self-referential collection case to the CLI red-team suite; fingerprint traversal terminates at its depth bound instead of recursing indefinitely.

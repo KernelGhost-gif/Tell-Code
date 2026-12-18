@@ -32,8 +32,9 @@ Fingerprints use deterministic traversal and a fixed node/depth budget. Lists,
 tuples, dictionaries, sets, and instance fields contribute their contents,
 so a same-length indexed mutation is detectable even when the preview and
 collection shape remain identical. Very large or deeply nested values are
-represented by a bounded prefix/depth marker. A fingerprint is an observation
-token, not a reversible serialization or cryptographic identity proof.
+represented by a bounded prefix/depth marker; cyclic references terminate at
+the depth ceiling. A fingerprint is an observation token, not a reversible
+serialization or cryptographic identity proof.
 
 The default trace budget is 5,000 records. The CLI accepts
 `tell trace --jsonl --max-events N program.tell`. Tracing has additional
