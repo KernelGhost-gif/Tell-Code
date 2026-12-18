@@ -97,6 +97,7 @@ type TraceSink struct {
 	column     int
 	nextLoopID uint64
 	loopStack  []TraceLoopPosition
+	loopIDs    map[string]uint64
 }
 
 // NewTraceSink creates a bounded JSONL trace sink.
@@ -190,11 +191,18 @@ func (s *TraceSink) restoreLocation(previous traceLocation) {
 	s.line, s.column = previous.line, previous.column
 }
 
-func (s *TraceSink) beginLoop() uint64 {
+func (s *TraceSink) beginLoop(key string) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nextLoopID++
-	id := s.nextLoopID
+	if s.loopIDs == nil {
+		s.loopIDs = make(map[string]uint64)
+	}
+	id, exists := s.loopIDs[key]
+	if !exists {
+		s.nextLoopID++
+		id = s.nextLoopID
+		s.loopIDs[key] = id
+	}
 	s.loopStack = append(s.loopStack, TraceLoopPosition{LoopID: id})
 	return id
 }

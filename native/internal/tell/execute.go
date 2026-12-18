@@ -62,7 +62,7 @@ func (r *runtime) execNode(n node, e *env) error {
 	case "while":
 		iterations := 0
 		loopID := uint64(0)
-		if r.traceSink != nil { loopID = r.traceSink.beginLoop(); defer r.traceSink.endLoop(loopID) }
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for {
 			v, err := r.evalControlExpression(n, e)
 			if err != nil {
@@ -102,7 +102,7 @@ func (r *runtime) execNode(n node, e *env) error {
 			return fail("repeat count must be between 0 and %d", r.limits.MaxLoopIterations)
 		}
 		loopID := uint64(0)
-		if r.traceSink != nil { loopID = r.traceSink.beginLoop(); defer r.traceSink.endLoop(loopID) }
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for i := 1; i <= count; i++ {
 			if r.traceSink != nil { r.traceSink.setLoopIteration(loopID, uint64(i)) }
 			e.set("_repeat_index", float64(i))
@@ -147,7 +147,7 @@ func (r *runtime) execNode(n node, e *env) error {
 		}
 		loopNames, _ := parseLoopNames(n.name)
 		loopID := uint64(0)
-		if r.traceSink != nil { loopID = r.traceSink.beginLoop(); defer r.traceSink.endLoop(loopID) }
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for index, item := range items {
 			if index >= r.limits.MaxLoopIterations {
 				return fail("for-each loop exceeded the configured limit of %d iterations", r.limits.MaxLoopIterations)

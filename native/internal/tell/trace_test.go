@@ -247,7 +247,7 @@ func TestRunWithTraceDetectsSameShapeCollectionMutation(t *testing.T) {
 
 func TestRunWithTraceTracksWhileAndForEachIterations(t *testing.T) {
 	tests:=[]struct{name,source string; line int; want []uint64}{
-		{name:"while",source:"Let index be 0.\nWhile index is less than 3:\n    Set index to index plus 1.\nEnd loop.\n",line:3,want:[]uint64{1,2,3}},
+		{name:"while",source:"Let index be 0.\nWhile index is less than 3:\n    Set index to index plus 1.\nEnd while.\n",line:3,want:[]uint64{1,2,3}},
 		{name:"for-each",source:"For each item in [4, 5, 6]:\n    Say item.\nEnd loop.\n",line:2,want:[]uint64{1,2,3}},
 	}
 	for _,test:=range tests { t.Run(test.name,func(t *testing.T){
@@ -275,17 +275,17 @@ func TestRunWithTraceLoopContextUnwindsOnBreakContinueAndError(t *testing.T) {
     }{
         {
             name: "break",
-            source: "Repeat 3 times:\\n    Stop this loop.\\nEnd repeat.\\nSay \"outside\".\\n",
+            source: "Repeat 3 times:\n    Stop this loop.\nEnd repeat.\nSay \"outside\".\n",
             eventLine: 2, wantIterations: []uint64{1}, outsideLine: 4,
         },
         {
             name: "continue",
-            source: "Repeat 3 times:\\n    Skip to the next repetition.\\n    Say \"unreachable\".\\nEnd repeat.\\nSay \"outside\".\\n",
+            source: "Repeat 3 times:\n    Skip to the next repetition.\n    Say \"unreachable\".\nEnd repeat.\nSay \"outside\".\n",
             eventLine: 2, wantIterations: []uint64{1, 2, 3}, outsideLine: 5,
         },
         {
             name: "body-error",
-            source: "Repeat 1 times:\\n    Raise an error saying \"boom\".\\nEnd repeat.\\n",
+            source: "Repeat 1 times:\n    Raise an error saying \"boom\".\nEnd repeat.\n",
             eventLine: 2, wantIterations: []uint64{1}, expectRunError: true,
         },
     }
