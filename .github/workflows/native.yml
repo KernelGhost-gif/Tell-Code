@@ -99,8 +99,9 @@ jobs:
           assert [event["loop_path"][1]["iteration"] for event in body] == [1, 2, 1, 2], body
           assert all(event["loop_id"] == event["loop_path"][-1]["loop_id"] for event in body), body
           assert all(any(change["name"] == "total" and change["kind"] == "changed" for change in event["changes"]) for event in body), body
-          assert body[0]["changes"][0]["before"]["value"] == "0", body[0]
-          assert body[0]["changes"][0]["after"]["value"] == "1", body[0]
+          first_total_change = next(change for change in body[0]["changes"] if change["name"] == "total")
+          assert first_total_change["before"]["value"] == "0", first_total_change
+          assert first_total_change["after"]["value"] == "1", first_total_change
           print(f"Glassline causal loop trace passed: {len(body)} nested iterations")
           PY
 
