@@ -92,7 +92,7 @@ jobs:
 
           events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()]
           stdout = "".join(event.get("text", "") for event in events if event["type"] == "stdout")
-          assert stdout == "1\\n3\\n4\\n6\\n6\\n", stdout
+          assert stdout == "1\n3\n4\n6\n6\n", stdout
           body = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
           assert len(body) == 4, body
           assert [event["loop_path"][0]["iteration"] for event in body] == [1, 1, 2, 2], body

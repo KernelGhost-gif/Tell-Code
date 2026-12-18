@@ -275,7 +275,13 @@ fn statement_detail(status: &str, event: &TraceEvent, previous: Option<&TraceEve
     let kind = event.kind.as_deref().unwrap_or("statement");
     let source = short_text(event.source.as_deref().unwrap_or(""), 54);
     let mut detail = format!("{status} {line} {kind}: {source}");
-    if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
+    if !event.loop_path.is_empty() {
+        let path = event.loop_path.iter()
+            .map(|position| format!("{}:{}", position.loop_id, position.iteration))
+            .collect::<Vec<_>>()
+            .join(" > ");
+        detail.push_str(&format!(" · loop path {path}"));
+    } else if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
         detail.push_str(&format!(" · loop {loop_id} iteration {iteration}"));
     }
     if let Some(before) = previous {
@@ -400,7 +406,7 @@ mod tests {
         after.events[1].bindings[0].fingerprint = Some("3".into());
         let delta = compare_runs(&before, &after);
         assert!(delta.contains("1 changed"), "{delta}");
-        assert!(delta.contains("loop-path:1:2>2:1"), "{delta}");
+        assert!(delta.contains("loop path 1:2 > 2:1"), "{delta}");
     }
 
     #[test]

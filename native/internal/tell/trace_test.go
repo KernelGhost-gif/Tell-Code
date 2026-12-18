@@ -211,7 +211,7 @@ func TestNewTraceSinkRejectsTooSmallLimit(t *testing.T) {
 
 
 func TestRunWithTraceEmitsNestedLoopCoordinatesAndDeltas(t *testing.T) {
-	source := "Let total be 0.\\nRepeat 2 times:\\n    For each increment in [1, 2]:\\n        Set total to total plus increment.\\n        Say total.\\n    End loop.\\nEnd repeat.\\nSay total.\\n"
+	source := "Let total be 0.\nRepeat 2 times:\n    For each increment in [1, 2]:\n        Set total to total plus increment.\n        Say total.\n    End loop.\nEnd repeat.\nSay total.\n"
 	var output bytes.Buffer
 	if err := RunWithTrace(source, "nested-loops.tell", strings.NewReader(""), &output, TraceOptions{}); err != nil { t.Fatalf("RunWithTrace: %v", err) }
 	events := decodeTraceEvents(t, &output)
@@ -233,7 +233,7 @@ func TestRunWithTraceEmitsNestedLoopCoordinatesAndDeltas(t *testing.T) {
 }
 
 func TestRunWithTraceDetectsSameShapeCollectionMutation(t *testing.T) {
-	source := "Let items be [1, 2].\\nSet items[0] to 9.\\n"
+	source := "Let items be [1, 2].\nSet items[0] to 9.\n"
 	var output bytes.Buffer
 	if err:=RunWithTrace(source,"collection-delta.tell",strings.NewReader(""),&output,TraceOptions{}); err!=nil { t.Fatalf("RunWithTrace: %v",err) }
 	events:=decodeTraceEvents(t,&output)
@@ -247,8 +247,8 @@ func TestRunWithTraceDetectsSameShapeCollectionMutation(t *testing.T) {
 
 func TestRunWithTraceTracksWhileAndForEachIterations(t *testing.T) {
 	tests:=[]struct{name,source string; line int; want []uint64}{
-		{name:"while",source:"Let index be 0.\\nWhile index is less than 3:\\n    Set index to index plus 1.\\nEnd loop.\\n",line:3,want:[]uint64{1,2,3}},
-		{name:"for-each",source:"For each item in [4, 5, 6]:\\n    Say item.\\nEnd loop.\\n",line:2,want:[]uint64{1,2,3}},
+		{name:"while",source:"Let index be 0.\nWhile index is less than 3:\n    Set index to index plus 1.\nEnd loop.\n",line:3,want:[]uint64{1,2,3}},
+		{name:"for-each",source:"For each item in [4, 5, 6]:\n    Say item.\nEnd loop.\n",line:2,want:[]uint64{1,2,3}},
 	}
 	for _,test:=range tests { t.Run(test.name,func(t *testing.T){
 		var output bytes.Buffer
