@@ -1,0 +1,8 @@
+# Re-enter the same inner loop site under multiple outer iterations.
+Let total be 0.
+Repeat 2 times:
+    For each increment in [1, 2]:
+        Set total to total plus increment.
+    End loop.
+End repeat.
+Say total.

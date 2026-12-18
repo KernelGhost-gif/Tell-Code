@@ -1,0 +1,6 @@
+# Runtime failure must carry the nested loop path on the failing statement.
+Repeat 1 times:
+    For each item in [1]:
+        Raise an error saying "boom".
+    End loop.
+End repeat.
