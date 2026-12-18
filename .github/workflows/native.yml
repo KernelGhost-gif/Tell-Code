@@ -146,7 +146,7 @@ jobs:
                   assert change["kind"] == "changed" and change["before"]["shape"]["length"] == change["after"]["shape"]["length"], change
                   assert change["before"]["fingerprint"] != change["after"]["fingerprint"], change
               elif kind == "empty":
-                  outer = [event for event in events if event["type"] == "stdout" and event.get("text") == "outer\\n"]
+                  outer = [event for event in events if event["type"] == "stdout" and event.get("text") == "outer\n"]
                   assert len(outer) == 2 and all(len(event.get("loop_path", [])) == 1 for event in outer), outer
               elif kind == "continue":
                   skipped = [event for event in events if event["type"] == "statement" and event.get("line") == 4]
@@ -154,7 +154,7 @@ jobs:
                   assert not any(event.get("line") == 5 for event in events if event["type"] == "statement"), events
               elif kind == "break":
                   stop = [event for event in events if event["type"] == "statement" and event.get("line") == 3]
-                  outside = [event for event in events if event["type"] == "stdout" and event.get("text") == "outside\\n"]
+                  outside = [event for event in events if event["type"] == "stdout" and event.get("text") == "outside\n"]
                   assert len(stop) == 1 and stop[0]["iteration"] == 1, stop
                   assert len(outside) == 1 and not outside[0].get("loop_path"), outside
           print(f"Glassline red-team CLI suite passed: {len(cases)} adversarial programs")
