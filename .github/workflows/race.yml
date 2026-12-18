@@ -51,7 +51,7 @@ jobs:
           grep -q '^usage: tell race' "$RUNNER_TEMP/tell-race.stderr"
 
   full-conformance:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
