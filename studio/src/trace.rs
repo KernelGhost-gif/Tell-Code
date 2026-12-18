@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn decoder_preserves_loop_path_and_binding_changes() {
-        let source = br#"{\"v\":1,\"type\":\"statement\",\"seq\":3,\"line\":4,\"loop_id\":2,\"iteration\":3,\"loop_path\":[{\"loop_id\":1,\"iteration\":2},{\"loop_id\":2,\"iteration\":3}],\"changes\":[{\"name\":\"total\",\"kind\":\"changed\",\"before\":{\"name\":\"total\",\"type\":\"number\",\"value\":\"4\",\"fingerprint\":\"old\"},\"after\":{\"name\":\"total\",\"type\":\"number\",\"value\":\"5\",\"fingerprint\":\"new\"}}]}"#;
+        let source = br#"{"v":1,"type":"statement","seq":3,"line":4,"loop_id":2,"iteration":3,"loop_path":[{"loop_id":1,"iteration":2},{"loop_id":2,"iteration":3}],"changes":[{"name":"total","kind":"changed","before":{"name":"total","type":"number","value":"4","fingerprint":"old"},"after":{"name":"total","type":"number","value":"5","fingerprint":"new"}}]}"#;
         let mut decoder = JsonlDecoder::default();
         assert!(decoder.push(source).unwrap().is_empty());
         let event = decoder.finish().unwrap().unwrap();

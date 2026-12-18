@@ -262,3 +262,63 @@ func TestRunWithTraceTracksWhileAndForEachIterations(t *testing.T) {
 		for i:=range got { if got[i]!=test.want[i] { t.Fatalf("got iterations %v, want %v",got,test.want) } }
 	}) }
 }
+
+
+func TestRunWithTraceLoopContextUnwindsOnBreakContinueAndError(t *testing.T) {
+    cases := []struct {
+        name string
+        source string
+        eventLine int
+        wantIterations []uint64
+        expectRunError bool
+        outsideLine int
+    }{
+        {
+            name: "break",
+            source: "Repeat 3 times:\\n    Stop this loop.\\nEnd repeat.\\nSay \"outside\".\\n",
+            eventLine: 2, wantIterations: []uint64{1}, outsideLine: 4,
+        },
+        {
+            name: "continue",
+            source: "Repeat 3 times:\\n    Skip to the next repetition.\\n    Say \"unreachable\".\\nEnd repeat.\\nSay \"outside\".\\n",
+            eventLine: 2, wantIterations: []uint64{1, 2, 3}, outsideLine: 5,
+        },
+        {
+            name: "body-error",
+            source: "Repeat 1 times:\\n    Raise an error saying \"boom\".\\nEnd repeat.\\n",
+            eventLine: 2, wantIterations: []uint64{1}, expectRunError: true,
+        },
+    }
+    for _, test := range cases {
+        t.Run(test.name, func(t *testing.T) {
+            var output bytes.Buffer
+            err := RunWithTrace(test.source, test.name+".tell", strings.NewReader(""), &output, TraceOptions{})
+            if test.expectRunError && err == nil { t.Fatal("expected runtime failure") }
+            if !test.expectRunError && err != nil { t.Fatalf("RunWithTrace: %v", err) }
+            events := decodeTraceEvents(t, &output)
+            var iterations []uint64
+            for _, event := range events {
+                if event.Type == "statement" && event.Line == test.eventLine {
+                    if event.LoopID == 0 || len(event.LoopPath) != 1 {
+                        t.Fatalf("loop event lost its identity: %#v", event)
+                    }
+                    iterations = append(iterations, event.Iteration)
+                }
+            }
+            if len(iterations) != len(test.wantIterations) {
+                t.Fatalf("iteration sequence got %v, want %v", iterations, test.wantIterations)
+            }
+            for i := range iterations {
+                if iterations[i] != test.wantIterations[i] {
+                    t.Fatalf("iteration sequence got %v, want %v", iterations, test.wantIterations)
+                }
+            }
+            if test.outsideLine != 0 {
+                outside, ok := findTraceEvent(events, "statement", test.outsideLine)
+                if !ok || outside.LoopID != 0 || len(outside.LoopPath) != 0 {
+                    t.Fatalf("loop context leaked beyond %s: %#v", test.name, outside)
+                }
+            }
+        })
+    }
+}
