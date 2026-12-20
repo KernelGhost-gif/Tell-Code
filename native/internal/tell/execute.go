@@ -10,6 +10,9 @@ import (
 
 func (r *runtime) execute(nodes []node, e *env) error {
 	for _, n := range nodes {
+		if deadlineErr := r.checkDeadline(); deadlineErr != nil {
+			return withSourceLocation(deadlineErr, r.filename, n.line, n.column)
+		}
 		previous := traceLocation{}
 		if r.traceSink != nil {
 			previous = r.traceSink.pushLocation(n.line, n.column)
@@ -70,6 +73,9 @@ func (r *runtime) execNode(n node, e *env) error {
 			if iterations >= r.limits.MaxLoopIterations {
 				return fail("this loop exceeded the configured limit of %d iterations", r.limits.MaxLoopIterations)
 			}
+			if deadlineErr := r.checkDeadline(); deadlineErr != nil {
+				return deadlineErr
+			}
 			iterations++
 			err = r.execute(n.body, e)
 			if err != nil {
@@ -97,6 +103,9 @@ func (r *runtime) execNode(n node, e *env) error {
 			return fail("repeat count must be between 0 and %d", r.limits.MaxLoopIterations)
 		}
 		for i := 1; i <= count; i++ {
+			if deadlineErr := r.checkDeadline(); deadlineErr != nil {
+				return deadlineErr
+			}
 			e.set("_repeat_index", float64(i))
 			err := r.execute(n.body, e)
 			if err != nil {
@@ -142,6 +151,9 @@ func (r *runtime) execNode(n node, e *env) error {
 			if index >= r.limits.MaxLoopIterations {
 				return fail("for-each loop exceeded the configured limit of %d iterations", r.limits.MaxLoopIterations)
 			}
+			if deadlineErr := r.checkDeadline(); deadlineErr != nil {
+				return deadlineErr
+			}
 			if err := bindLoopValues(e, loopNames, item); err != nil {
 				return err
 			}
@@ -160,7 +172,8 @@ func (r *runtime) execNode(n node, e *env) error {
 		}
 		return nil
 	case "function":
-		e.set(n.name, &userFunction{name: n.name, params: n.params, paramTypes: n.paramTypes, returnType: n.returnType, body: n.body, closure: e, runtime: r})
+		requires, ensures, body := extractFunctionContracts(n.body)
+		e.set(n.name, &userFunction{name: n.name, params: n.params, paramTypes: n.paramTypes, returnType: n.returnType, requires: requires, ensures: ensures, body: body, closure: e, runtime: r})
 		return nil
 	case "class":
 		class := &userClass{name: n.name, methods: make(map[string]*userFunction)}
@@ -178,7 +191,8 @@ func (r *runtime) execNode(n node, e *env) error {
 		}
 		hasConstructor := false
 		for _, member := range n.body {
-			function := &userFunction{name: member.name, params: member.params, paramTypes: member.paramTypes, returnType: member.returnType, body: member.body, closure: e, runtime: r}
+			requires, ensures, body := extractFunctionContracts(member.body)
+			function := &userFunction{name: member.name, params: member.params, paramTypes: member.paramTypes, returnType: member.returnType, requires: requires, ensures: ensures, body: body, closure: e, runtime: r}
 			if member.kind == "constructor" {
 				if strings.ToLower(member.name) != strings.ToLower(n.name) {
 					return fail("constructor name %q does not match class %q", member.name, n.name)
@@ -292,11 +306,13 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 		if targetErr != nil { return targetErr }
 		return collectionSetIndex(container, index, value)
 	case "import_python":
+		if permErr := r.checkPythonAllowed(); permErr != nil { return permErr }
 		module, importErr := newPythonModule(statement.source)
 		if importErr != nil { return fail("%v", importErr) }
 		e.set(statement.names[0], module)
 		return nil
 	case "import_javascript":
+		if permErr := r.checkJSAllowed(); permErr != nil { return permErr }
 		module, importErr := newJavaScriptModule(statement.source)
 		if importErr != nil { return fail("%v", importErr) }
 		e.set(statement.names[0], module)
@@ -336,18 +352,21 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 		return nil
 	case "read_file":
 		path := fmt.Sprint(value)
+		if permErr := r.checkFileRead(path); permErr != nil { return permErr }
 		data, readErr := os.ReadFile(path)
 		if readErr != nil { return ioFailureAt(fmt.Errorf("cannot read file %q", path), r.filename, statement.expression) }
 		e.set(statement.names[0], string(data))
 		return nil
 	case "write_file":
 		path := fmt.Sprint(targetValue)
+		if permErr := r.checkFileWrite(path); permErr != nil { return permErr }
 		if writeErr := os.WriteFile(path, []byte(display(value)), 0644); writeErr != nil {
 			return ioFailureAt(fmt.Errorf("cannot write file %q", path), r.filename, statement.target)
 		}
 		return nil
 	case "append_file":
 		path := fmt.Sprint(targetValue)
+		if permErr := r.checkFileWrite(path); permErr != nil { return permErr }
 		file, openErr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if openErr != nil { return ioFailureAt(fmt.Errorf("cannot append to file %q", path), r.filename, statement.target) }
 		defer file.Close()
@@ -375,6 +394,12 @@ func (r *runtime) executeSimpleStatement(statement *simpleStatement, e *env) err
 		return signal{kind: "break"}
 	case "continue":
 		return signal{kind: "continue"}
+	case "requires":
+		return fail("Requires can only be used inside a function, method, or constructor")
+	case "ensures":
+		return fail("Ensures can only be used inside a function, method, or constructor")
+	case "pipeline":
+		return r.execPipeline(statement.pipeline, e)
 	default:
 		return fail("unknown parsed statement %q", statement.kind)
 	}

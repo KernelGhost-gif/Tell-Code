@@ -311,6 +311,39 @@ func (a *semanticAnalyzer) statement(statement node, bindings map[string]semanti
 				}
 			}
 		}
+	case "requires":
+		if simple.hasExpression {
+			if _, err := inferExpression(simple.expression); err != nil {
+				return a.at(statement, err)
+			}
+		}
+		if simple.hasTarget {
+			if _, err := inferExpression(simple.target); err != nil {
+				return a.at(statement, err)
+			}
+		}
+	case "ensures":
+		postBindings := cloneSemanticBindings(bindings)
+		postBindings["result"] = semanticBinding{inferred: "any"}
+		if simple.hasExpression {
+			if _, err := a.infer(simple.expression, postBindings); err != nil {
+				return a.at(statement, err)
+			}
+		}
+		if simple.hasTarget {
+			if _, err := a.infer(simple.target, postBindings); err != nil {
+				return a.at(statement, err)
+			}
+		}
+	case "pipeline":
+		if simple.pipeline != nil {
+			if _, err := inferExpression(simple.pipeline.source); err != nil {
+				return a.at(statement, err)
+			}
+			if simple.pipeline.targetVar != "" {
+				bindings[simple.pipeline.targetVar] = semanticBinding{inferred: "any"}
+			}
+		}
 	default:
 		if simple.hasExpression {
 			if _, err := inferExpression(simple.expression); err != nil {
@@ -491,6 +524,22 @@ func (a *semanticAnalyzer) infer(expr expression, bindings map[string]semanticBi
 			if _, err := a.infer(child, bindings); err != nil {
 				return "", err
 			}
+		}
+		return "list", nil
+	case comprehensionExpression:
+		if _, err := a.infer(value.iterable, bindings); err != nil {
+			return "", err
+		}
+		local := cloneSemanticBindings(bindings)
+		local[value.name] = semanticBinding{inferred: "any"}
+		local["_current_item"] = semanticBinding{inferred: "any"}
+		if value.filter != nil {
+			if _, err := a.infer(value.filter, local); err != nil {
+				return "", err
+			}
+		}
+		if _, err := a.infer(value.element, local); err != nil {
+			return "", err
 		}
 		return "list", nil
 	case tupleExpression:

@@ -30,6 +30,9 @@ func (r *runtime) loadTellModule(path string) (map[string]any, error) {
 	if r.loading[absolute] {
 		return nil, fail("circular module import detected for %q", absolute)
 	}
+	if permErr := r.checkFileRead(absolute); permErr != nil {
+		return nil, permErr
+	}
 	source, err := os.ReadFile(absolute)
 	if err != nil {
 		return nil, fail("cannot load Tell module %q: %v", path, err)
@@ -166,21 +169,32 @@ func (f *userFunction) callNamed(args []any, named map[string]any, receiver *use
 			}
 		}
 	}
-	validateReturn := func(value any) (any, error) {
-		if f.returnType == "" {
-			return value, nil
-		}
-		if strings.EqualFold(f.returnType, "void") {
-			if value != nil {
-				return nil, fail("%q declares out void but returned a value", f.name)
-			}
-			return nil, nil
-		}
-		if value == nil {
-			return nil, fail("%q must return a value of type %s", f.name, f.returnType)
-		}
-		if err := f.runtime.checkType(f.returnType, value, local, f.name+" return value"); err != nil {
+	if len(f.requires) > 0 {
+		if err := f.runtime.checkContracts(f.name, "precondition", f.requires, local); err != nil {
 			return nil, err
+		}
+	}
+	validateReturn := func(value any) (any, error) {
+		if f.returnType != "" {
+			if strings.EqualFold(f.returnType, "void") {
+				if value != nil {
+					return nil, fail("%q declares out void but returned a value", f.name)
+				}
+				return nil, nil
+			}
+			if value == nil {
+				return nil, fail("%q must return a value of type %s", f.name, f.returnType)
+			}
+			if err := f.runtime.checkType(f.returnType, value, local, f.name+" return value"); err != nil {
+				return nil, err
+			}
+		}
+		if len(f.ensures) > 0 {
+			postEnv := newEnv(local)
+			postEnv.set("result", value)
+			if err := f.runtime.checkContracts(f.name, "postcondition", f.ensures, postEnv); err != nil {
+				return nil, err
+			}
 		}
 		return value, nil
 	}

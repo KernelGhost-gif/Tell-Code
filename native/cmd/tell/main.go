@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/KernelGhost-gif/Tell-Code/native/internal/diagnostic"
 	"github.com/KernelGhost-gif/Tell-Code/native/internal/tell"
@@ -24,6 +25,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "xray" {
 		os.Exit(runXRayCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "explain" {
+		os.Exit(runExplainCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "lint" {
+		os.Exit(runLintCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "lsp" {
+		os.Exit(runLSPCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	check := flag.Bool("check", false, "parse the program without running it")
 	typeCheck := flag.Bool("types", false, "check statically knowable type annotations")
 	typedMode := flag.Bool("typed", false, "require explicit variable, parameter, and return types")
@@ -33,12 +43,20 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the Tell version")
 	quietREPL := flag.Bool("quiet-repl", false, "omit terminal prompts and banner (for IDE integrations)")
 	buildOutput := flag.String("output", "", "write compiled bytecode to this path")
+	doctests := flag.Bool("doctests", false, "run embedded # Example: / # Expect: doctests during tell test")
+	sandboxMode := flag.Bool("sandbox", false, "deny filesystem and foreign bridge access unless explicitly allowed")
+	allowRead := flag.String("allow-read", "", "comma-separated paths permitted for reading under --sandbox")
+	allowWrite := flag.String("allow-write", "", "comma-separated paths permitted for writing under --sandbox")
+	allowPython := flag.Bool("allow-python", false, "allow Python bridge calls under --sandbox")
+	allowJS := flag.Bool("allow-js", false, "allow JavaScript bridge calls under --sandbox")
+	allowForeign := flag.Bool("allow-foreign", false, "allow both Python and JavaScript bridge calls under --sandbox")
+	timeoutRaw := flag.String("timeout", "", "optional wall-clock execution timeout (e.g. 2s, 500ms)")
 	defaults := tell.DefaultExecutionLimits()
 	maxCallDepth := flag.Int("max-call-depth", defaults.MaxFunctionCallDepth, "maximum nested Tell function calls")
 	maxLoopIterations := flag.Int("max-loop-iterations", defaults.MaxLoopIterations, "maximum iterations in one loop or range")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Tell %s - a sentence-first programming language\n\n", version)
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init|pkg] [options] <program.tell|program.tbc|->\n       tell trace --jsonl [--max-events N] <program.tell>\n       tell pkg <install|remove|list|update|sync> [arguments]\n       tell --version\n\nOptions:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tell [run|check|test|build|format|repl|new|init|pkg] [options] <program.tell|program.tbc|->\n       tell explain [--json] [--trace run.jsonl] <program.tell|->\n       tell lint [--json] [--strict] <file.tell|dir|->\n       tell lsp\n       tell trace --jsonl [--max-events N] <program.tell>\n       tell xray [--json] [--strict-types] <program.tell>\n       tell pkg <install|remove|list|update|sync> [arguments]\n       tell --version\n\nOptions:\n")
 		flag.PrintDefaults()
 	}
 	args := os.Args[1:]
@@ -106,6 +124,26 @@ func main() {
 		exitWithDiagnostic(fmt.Errorf("unknown execution engine %q (expected interp, jit, or auto)", *engine), "<command-line>", diagnostic.UsageError)
 	}
 	limits := tell.ExecutionLimits{MaxFunctionCallDepth: *maxCallDepth, MaxLoopIterations: *maxLoopIterations}
+	var timeoutDuration time.Duration
+	if strings.TrimSpace(*timeoutRaw) != "" {
+		parsedTimeout, parseErr := time.ParseDuration(strings.TrimSpace(*timeoutRaw))
+		if parseErr != nil || parsedTimeout <= 0 {
+			exitWithDiagnostic(fmt.Errorf("invalid --timeout value %q (expected positive duration such as 2s or 500ms)", *timeoutRaw), "<command-line>", diagnostic.UsageError)
+		}
+		timeoutDuration = parsedTimeout
+	}
+	policy := tell.SandboxPolicy{
+		Enabled:     *sandboxMode,
+		AllowRead:   splitCommaList(*allowRead),
+		AllowWrite:  splitCommaList(*allowWrite),
+		AllowPython: *allowPython || *allowForeign,
+		AllowJS:     *allowJS || *allowForeign,
+		Timeout:     timeoutDuration,
+	}
+	if err := policy.Validate(); err != nil {
+		exitWithDiagnostic(err, "<command-line>", diagnostic.UsageError)
+	}
+	hasPolicy := policy.Enabled || policy.Timeout > 0
 	if projectMode != "" {
 		if projectMode == "new" && flag.NArg() != 1 {
 			exitWithDiagnostic(fmt.Errorf("tell new expects one project name"), "<command-line>", diagnostic.UsageError)
@@ -150,7 +188,7 @@ func main() {
 		if flag.NArg() == 1 {
 			target = flag.Arg(0)
 		}
-		if status := runTests(target, limits, os.Stdout, os.Stderr); status != 0 {
+		if status := runTestsWithOptions(target, limits, policy, *doctests, os.Stdout, os.Stderr); status != 0 {
 			os.Exit(status)
 		}
 		return
@@ -230,6 +268,9 @@ func main() {
 		return
 	}
 	if strings.EqualFold(filepath.Ext(filename), ".tbc") {
+		if hasPolicy {
+			exitWithDiagnostic(fmt.Errorf("--sandbox and --timeout are currently enforced only by the Go interpreter (not .tbc bytecode execution)"), filename, diagnostic.UsageError)
+		}
 		stats, err := tell.RunBytecodeWithEngine(data, filename, os.Stdin, os.Stdout, limits, *engine, *jitThreshold)
 		if err != nil {
 			exitWithDiagnostic(err, filename, diagnostic.RuntimeError)
@@ -274,23 +315,34 @@ func main() {
 		}
 	}
 	if *engine != "interp" {
-		compiled, compileErr := tell.Compile(string(data), runName)
-		if compileErr != nil {
-			if *engine == "jit" {
-				exitWithDiagnostic(fmt.Errorf("cannot prepare source for JIT execution: %w (this source may be outside the current bytecode compiler subset)", compileErr), runName, diagnostic.SyntaxError)
+		if hasPolicy && *engine == "jit" {
+			exitWithDiagnostic(fmt.Errorf("--sandbox and --timeout are currently enforced only by the Go interpreter (not --engine jit)"), runName, diagnostic.UsageError)
+		}
+		if !hasPolicy {
+			compiled, compileErr := tell.Compile(string(data), runName)
+			if compileErr != nil {
+				if *engine == "jit" {
+					exitWithDiagnostic(fmt.Errorf("cannot prepare source for JIT execution: %w (this source may be outside the current bytecode compiler subset)", compileErr), runName, diagnostic.SyntaxError)
+				}
+			} else {
+				stats, runErr := tell.RunBytecodeWithEngine(compiled, runName, os.Stdin, os.Stdout, limits, *engine, *jitThreshold)
+				if runErr != nil {
+					exitWithDiagnostic(runErr, runName, diagnostic.RuntimeError)
+				}
+				if *jitStats {
+					printJITStats(stats)
+				}
+				return
 			}
-		} else {
-			stats, runErr := tell.RunBytecodeWithEngine(compiled, runName, os.Stdin, os.Stdout, limits, *engine, *jitThreshold)
-			if runErr != nil {
-				exitWithDiagnostic(runErr, runName, diagnostic.RuntimeError)
-			}
-			if *jitStats {
-				printJITStats(stats)
-			}
-			return
 		}
 	}
-	if err := tell.NewSessionWithLimits(os.Stdin, os.Stdout, limits).Exec(string(data), runName); err != nil {
+	session := tell.NewSessionWithLimits(os.Stdin, os.Stdout, limits)
+	if hasPolicy {
+		if err := session.SetSandbox(policy); err != nil {
+			exitWithDiagnostic(err, runName, diagnostic.UsageError)
+		}
+	}
+	if err := session.Exec(string(data), runName); err != nil {
 		exitWithDiagnostic(err, runName, diagnostic.RuntimeError)
 	}
 }
@@ -306,7 +358,29 @@ func exitWithDiagnostic(err error, filename string, kind diagnostic.Kind) {
 	os.Exit(reportDiagnostic(os.Stderr, err, filename, kind))
 }
 
+func splitCommaList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func runTests(target string, limits tell.ExecutionLimits, output, diagnostics io.Writer) int {
+	return runTestsWithOptions(target, limits, tell.SandboxPolicy{}, false, output, diagnostics)
+}
+
+func runTestsWithOptions(target string, limits tell.ExecutionLimits, policy tell.SandboxPolicy, includeDoctests bool, output, diagnostics io.Writer) int {
+	if includeDoctests {
+		return runDoctestsCommand(target, limits, output, diagnostics)
+	}
 	files, err := discoverTestFiles(target)
 	if err != nil {
 		fmt.Fprintf(diagnostics, "tell test: %v\n", err)
@@ -327,6 +401,14 @@ func runTests(target string, limits tell.ExecutionLimits, output, diagnostics io
 		}
 		var programOutput bytes.Buffer
 		session := tell.NewSessionWithLimits(strings.NewReader(""), &programOutput, limits)
+		if policy.Enabled || policy.Timeout > 0 {
+			if err := session.SetSandbox(policy); err != nil {
+				failed++
+				fmt.Fprintf(output, "FAIL %s\n", displayTestPath(filename))
+				fmt.Fprintf(diagnostics, "  %v\n", err)
+				continue
+			}
+		}
 		runErr := session.Exec(string(source), filename)
 		if runErr != nil {
 			failed++
@@ -341,6 +423,49 @@ func runTests(target string, limits tell.ExecutionLimits, output, diagnostics io
 		fmt.Fprintf(output, "PASS %s\n", displayTestPath(filename))
 	}
 	fmt.Fprintf(output, "Ran %d Tell test file(s): %d passed, %d failed.\n", passed+failed, passed, failed)
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+func runDoctestsCommand(target string, limits tell.ExecutionLimits, output, diagnostics io.Writer) int {
+	files, err := discoverTellFiles(target)
+	if err != nil {
+		fmt.Fprintf(diagnostics, "tell test --doctests: %v\n", err)
+		return 2
+	}
+	passed, failed := 0, 0
+	for _, file := range files {
+		results, runErr := tell.RunDoctestFile(file, limits)
+		if runErr != nil {
+			failed++
+			fmt.Fprintf(output, "FAIL %s\n", displayTestPath(file))
+			fmt.Fprintf(diagnostics, "  %v\n", runErr)
+			continue
+		}
+		for _, res := range results {
+			label := displayTestPath(file)
+			if res.Test.Name != "" {
+				label += " (" + res.Test.Name + ")"
+			} else {
+				label += fmt.Sprintf(":%d", res.Test.Line)
+			}
+			if res.Passed {
+				passed++
+				fmt.Fprintf(output, "PASS doctest %s\n", label)
+				continue
+			}
+			failed++
+			fmt.Fprintf(output, "FAIL doctest %s\n", label)
+			if res.Error != "" {
+				fmt.Fprintf(diagnostics, "  %s\n", res.Error)
+			} else {
+				fmt.Fprintf(diagnostics, "  expected %q, got %q\n", res.Test.Expected, res.Actual)
+			}
+		}
+	}
+	fmt.Fprintf(output, "Ran %d Tell doctest(s): %d passed, %d failed.\n", passed+failed, passed, failed)
 	if failed > 0 {
 		return 1
 	}
