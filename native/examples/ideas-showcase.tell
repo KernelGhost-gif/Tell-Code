@@ -1,0 +1,35 @@
+# Showcase of new Tell-Code ideas:
+# - Function contracts (Requires / Ensures)
+# - Sentence-shaped pipelines and list comprehensions
+# - Runnable # Example: / # Expect: doctests
+
+To normalize_score(score):
+    Requires score is at least 0 saying "score cannot be negative".
+    Ensures result is at least 0 and result is at most 100.
+    If score is greater than 100:
+        Give back 100.
+    End if.
+    Give back score.
+End function.
+
+# Example: normalizing scores
+#   Say normalize_score(120).
+# Expect: 100
+
+Let raw_scores be [15, 42, 108, 7, 42, 85].
+Let cleaned be [normalize_score(s) for each s in raw_scores].
+
+Take cleaned,
+    keep where item is at least 20,
+    unique,
+    sort descending,
+    take first 3,
+    and save as top_scores.
+
+Check that top_scores is equal to [100, 85, 42].
+
+Take top_scores, sum, and save as total_top.
+Check that total_top is equal to 227.
+
+Say "Top scores: {top_scores}"
+Say "Total top: {total_top}"
