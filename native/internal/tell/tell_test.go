@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"testing"
 )
 
@@ -732,5 +733,180 @@ Say box.value.`
 	const want = "middle\n1\n1\n1\n2\n1\ntry\n7\n"
 	if got := output.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+
+func TestResidentPythonWorkerPreservesModuleStateAndCloses(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("Python is optional for the native runtime")
+	}
+	t.Setenv("TELL_PYTHON_EXECUTABLE", python)
+
+	directory := t.TempDir()
+	modulePath := filepath.Join(directory, "counter.py")
+	markerPath := filepath.Join(directory, "worker-closed.marker")
+	moduleSource := "import atexit\n" +
+		"counter = 0\n" +
+		"atexit.register(lambda: open(" + strconv.Quote(markerPath) + ", 'w').write('closed'))\n" +
+		"def next() -> int:\n" +
+		"    global counter\n" +
+		"    counter += 1\n" +
+		"    return counter\n"
+	if err := os.WriteFile(modulePath, []byte(moduleSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	source := "Use the Python library called " + modulePath + " as counter.\n" +
+		"Say counter.next().\nSay counter.next().\nSay counter.next().\n"
+	filename := filepath.Join(directory, "program.tell")
+	var output bytes.Buffer
+	session := NewSession(bytes.NewReader(nil), &output)
+	if err := session.Exec(source, filename); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "1\n2\n3\n"; got != want {
+		t.Fatalf("resident Python worker output = %q, want %q", got, want)
+	}
+	_ = os.Remove(markerPath) // X-Ray inspection uses a separate, short-lived metadata process.
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(markerPath); err != nil {
+		t.Fatalf("Python worker did not run its exit handler after Session.Close: %v", err)
+	}
+}
+
+func TestResidentJavaScriptWorkerPreservesModuleStateAndCloses(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is optional for the native runtime")
+	}
+	t.Setenv("TELL_NODE_EXECUTABLE", node)
+
+	directory := t.TempDir()
+	modulePath := filepath.Join(directory, "counter.mjs")
+	markerPath := filepath.Join(directory, "worker-closed.marker")
+	moduleSource := "import fs from 'node:fs';\n" +
+		"let counter = 0;\n" +
+		"process.on('exit', () => fs.writeFileSync(" + strconv.Quote(markerPath) + ", 'closed'));\n" +
+		"export function next() { return ++counter; }\n"
+	if err := os.WriteFile(modulePath, []byte(moduleSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	source := "Use the JavaScript library called ./counter.mjs as counter.\n" +
+		"Say counter.next().\nSay counter.next().\nSay counter.next().\n"
+	filename := filepath.Join(directory, "program.tell")
+	var output bytes.Buffer
+	session := NewSession(bytes.NewReader(nil), &output)
+	if err := session.Exec(source, filename); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "1\n2\n3\n"; got != want {
+		t.Fatalf("resident JavaScript worker output = %q, want %q", got, want)
+	}
+	_ = os.Remove(markerPath) // X-Ray inspection uses a separate, short-lived metadata process.
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(markerPath); err != nil {
+		t.Fatalf("Node.js worker did not run its exit handler after Session.Close: %v", err)
+	}
+}
+
+func TestXRayRejectsInvalidArgumentsForDeclaredForeignFunctions(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python is optional for the native runtime")
+	}
+	t.Setenv("TELL_PYTHON_EXECUTABLE", python)
+	directory := t.TempDir()
+	modulePath := filepath.Join(directory, "typed.py")
+	moduleSource := "def summarize(values: list[int]) -> int:\n    return len(values)\n"
+	if err := os.WriteFile(modulePath, []byte(moduleSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := "Use the Python library called " + modulePath + " as metrics.\n" +
+		"Say metrics.summarize('not a list').\n"
+	err = RunWithIO(source, filepath.Join(directory, "program.tell"), bytes.NewReader(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "expected list of number") {
+		t.Fatalf("declared foreign argument was not rejected before dispatch: %v", err)
+	}
+}
+
+func TestXRayDynamicForeignFunctionsPassThrough(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python is optional for the native runtime")
+	}
+	t.Setenv("TELL_PYTHON_EXECUTABLE", python)
+	directory := t.TempDir()
+	modulePath := filepath.Join(directory, "dynamic.py")
+	moduleSource := "def echo(value):\n    return value\n"
+	if err := os.WriteFile(modulePath, []byte(moduleSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := "Use the Python library called " + modulePath + " as dynamic.\n" +
+		"Say dynamic.echo('passed through').\n"
+	var output bytes.Buffer
+	if err := RunWithIO(source, filepath.Join(directory, "program.tell"), bytes.NewReader(nil), &output); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "passed through\n"; got != want {
+		t.Fatalf("dynamic foreign call output = %q, want %q", got, want)
+	}
+}
+
+
+func TestLivingShapeSurvivesAliasesAndNestedIndexing(t *testing.T) {
+	source := `Let matrix as list of list of number be [[1, 2], [3]].
+Let firstRow be matrix[0].
+Set firstRow[0] to "not a number".`
+	err := RunWithIO(source, "living-shape-alias.tell", bytes.NewReader(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "shape mismatch") {
+		t.Fatalf("nested child collection lost its attached shape contract: %v", err)
+	}
+}
+
+func TestLivingShapePreservesDisplayAndLength(t *testing.T) {
+	source := `Let numbers as list of number be [1, 2, 3].
+Let alias as list of number be numbers.
+Say len(alias).
+Say alias.`
+	var output bytes.Buffer
+	if err := RunWithIO(source, "living-shape-display.tell", bytes.NewReader(nil), &output); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "3\n[1, 2, 3]\n"; got != want {
+		t.Fatalf("shaped collection display = %q, want %q", got, want)
+	}
+}
+
+func TestForeignDeclaredReturnGetsLivingShape(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python is optional for the native runtime")
+	}
+	t.Setenv("TELL_PYTHON_EXECUTABLE", python)
+	directory := t.TempDir()
+	modulePath := filepath.Join(directory, "returns.py")
+	moduleSource := "def values() -> list[int]:\n    return [1, 2]\n"
+	if err := os.WriteFile(modulePath, []byte(moduleSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := "Use the Python library called " + modulePath + " as data.\n" +
+		"Let values as list of number be data.values().\n" +
+		"Add 3 to values.\nSay values.\n"
+	var output bytes.Buffer
+	if err := RunWithIO(source, filepath.Join(directory, "program.tell"), bytes.NewReader(nil), &output); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "[1, 2, 3]\n"; got != want {
+		t.Fatalf("foreign declared return shape = %q, want %q", got, want)
 	}
 }

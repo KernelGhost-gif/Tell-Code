@@ -37,6 +37,7 @@ func (r *runtime) loadTellModule(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, fail("cannot load Tell module %q: %v", path, err)
 	}
+	r.registerForeignSignatures(string(source), absolute)
 	nodes, err := parse(string(source), absolute)
 	if err != nil {
 		return nil, err
@@ -164,9 +165,15 @@ func (f *userFunction) callNamed(args []any, named map[string]any, receiver *use
 			continue
 		}
 		if value, exists := local.values[parameter]; exists {
-			if err := f.runtime.checkType(f.paramTypes[index], value, local, parameter); err != nil {
+			annotation := f.paramTypes[index]
+			if err := f.runtime.checkType(annotation, value, local, parameter); err != nil {
 				return nil, err
 			}
+			shaped, err := shapeValueForAnnotation(value, annotation)
+			if err != nil {
+				return nil, fail("type mismatch for parameter %q: %v", parameter, err)
+			}
+			local.set(parameter, shaped)
 		}
 	}
 	if len(f.requires) > 0 {
@@ -175,6 +182,7 @@ func (f *userFunction) callNamed(args []any, named map[string]any, receiver *use
 		}
 	}
 	validateReturn := func(value any) (any, error) {
+		result := value
 		if f.returnType != "" {
 			if strings.EqualFold(f.returnType, "void") {
 				if value != nil {
@@ -188,15 +196,20 @@ func (f *userFunction) callNamed(args []any, named map[string]any, receiver *use
 			if err := f.runtime.checkType(f.returnType, value, local, f.name+" return value"); err != nil {
 				return nil, err
 			}
+			shaped, err := shapeValueForAnnotation(value, f.returnType)
+			if err != nil {
+				return nil, fail("type mismatch for %q return value: %v", f.name, err)
+			}
+			result = shaped
 		}
 		if len(f.ensures) > 0 {
 			postEnv := newEnv(local)
-			postEnv.set("result", value)
+			postEnv.set("result", result)
 			if err := f.runtime.checkContracts(f.name, "postcondition", f.ensures, postEnv); err != nil {
 				return nil, err
 			}
 		}
-		return value, nil
+		return result, nil
 	}
 	err := f.runtime.execute(f.body, local)
 	if err != nil {
@@ -225,8 +238,14 @@ func isCallableValue(value any) bool {
 func invokeNamed(v any, args []any, named map[string]any) (any, error) {
 	switch f := v.(type) {
 	case pythonFunction:
+		if f.runtime != nil {
+			return f.runtime.callForeignFunction("python", f.module, f.name, f.signature, args, named)
+		}
 		return callPython(f.module, f.name, args, named)
 	case javascriptFunction:
+		if f.runtime != nil {
+			return f.runtime.callForeignFunction("javascript", f.module, f.name, f.signature, args, named)
+		}
 		return callJavaScript(f.module, f.name, args, named)
 	case namedCallable:
 		return f(args, named)

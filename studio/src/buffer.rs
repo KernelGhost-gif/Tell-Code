@@ -34,6 +34,13 @@ impl SourceBuffer {
         self.cursor += value.len();
         self.dirty = true;
     }
+    /// Restore a historical source snapshot in the editor without writing it to disk.
+    pub fn replace_text(&mut self, source: &str) {
+        self.text.clear();
+        self.text.push_str(source);
+        self.cursor = self.text.len();
+        self.dirty = true;
+    }
     pub fn backspace(&mut self) {
         if self.cursor == 0 { return; }
         let start = self.text[..self.cursor].char_indices().next_back().map(|(index, _)| index).unwrap_or(0);
@@ -77,6 +84,19 @@ mod tests {
         assert!(buffer.is_dirty());
         let _ = fs::remove_file(path);
     }
+    #[test]
+    fn rewind_replaces_editor_source_without_overwriting_disk() {
+        let path = unique_path();
+        let mut buffer = SourceBuffer::new(Some(path.clone())).unwrap();
+        buffer.insert("current source");
+        buffer.save().unwrap();
+        buffer.replace_text("historical source\n");
+        assert_eq!(buffer.text(), "historical source\n");
+        assert!(buffer.is_dirty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "current source");
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn save_and_reload_round_trip_source() {
         let path = unique_path();
