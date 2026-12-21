@@ -140,20 +140,20 @@ class LanguageServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fake_tell = Path(directory) / "tell-xray"
             fake_tell.write_text(
-                "#!/bin/sh\\n"
-                "cat <<'JSON'\\n"
+                "#!/bin/sh\n"
+                "cat <<'JSON'\n"
                 '{"v":1,"imports":[{"alias":"stats","library":"python","module":"statistics",'
                 '"runtime_status":"ready","exports":[{"name":"mean",'
                 '"parameters":[{"name":"values","type":"list of number","confidence":"declared"}],'
                 '"return_type":"number","return_confidence":"declared","confidence":"declared",'
-                '"docstring":"Calculate the arithmetic mean."}]}]}\\n'
-                "JSON\\n",
+                '"docstring":"Calculate the arithmetic mean."}]}]}\n'
+                "JSON\n",
                 encoding="utf-8",
             )
             fake_tell.chmod(0o755)
             source = (
-                "Use the Python library called statistics as stats.\\n"
-                "Say stats.mean([12], 3).\\n"
+                "Use the Python library called statistics as stats.\n"
+                "Say stats.mean([12], 3).\n"
             )
             responses = self.exchange([
                 {"method": "textDocument/didOpen", "params": {"textDocument": {
