@@ -259,6 +259,9 @@ func (r *runtime) statement(s string, e *env) error {
 			if err != nil {
 				return err
 			}
+			if permErr := r.checkFileRead(fmt.Sprint(path)); permErr != nil {
+				return permErr
+			}
 			data, err := os.ReadFile(fmt.Sprint(path))
 			if err != nil {
 				return err
@@ -278,6 +281,9 @@ func (r *runtime) statement(s string, e *env) error {
 				path, err := r.eval(pathExpr, e)
 				if err != nil {
 					return err
+				}
+				if permErr := r.checkFileWrite(fmt.Sprint(path)); permErr != nil {
+					return permErr
 				}
 				if operation.prefix == "write " {
 					return os.WriteFile(fmt.Sprint(path), []byte(display(value)), 0644)
@@ -356,6 +362,9 @@ func (r *runtime) statement(s string, e *env) error {
 		return fail("%s", display(value))
 	}
 	if rest, ok := prefixFold(s, "use the javascript library called "); ok {
+		if permErr := r.checkJSAllowed(); permErr != nil {
+			return permErr
+		}
 		name, alias, hasAlias := splitFoldOnce(rest, " as ")
 		name = strings.TrimSpace(name)
 		module, err := newJavaScriptModule(name)
@@ -372,6 +381,9 @@ func (r *runtime) statement(s string, e *env) error {
 		return nil
 	}
 	if rest, ok := prefixFold(s, "use the python library called "); ok {
+		if permErr := r.checkPythonAllowed(); permErr != nil {
+			return permErr
+		}
 		name, alias, hasAlias := splitFoldOnce(rest, " as ")
 		name = strings.TrimSpace(name)
 		if !hasAlias {

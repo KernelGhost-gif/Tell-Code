@@ -103,6 +103,7 @@ type simpleStatement struct {
 	constant      bool
 	expression    expression
 	target        expression
+	pipeline      *pipelineSpec
 	hasExpression bool
 	hasTarget     bool
 }
@@ -469,6 +470,12 @@ func parseSimpleStatement(source string, line, column int) *simpleStatement {
 		return &simpleStatement{kind: "return"}
 	}
 	if statement := makeExpression("raise", "raise an error saying "); statement != nil {
+		return statement
+	}
+	if statement, ok := parseContractStatement(source, line, column); ok {
+		return statement
+	}
+	if statement, ok := parsePipelineStatement(source, line, column); ok {
 		return statement
 	}
 
@@ -934,6 +941,21 @@ func (p *parser) block(stops map[string]bool) ([]node, string, error) {
 		line := cleanLine(raw)
 		if line == "" {
 			continue
+		}
+		if strings.HasPrefix(strings.ToLower(line), "take ") && strings.HasSuffix(line, ",") {
+			parts := []string{line}
+			for p.index < len(p.lines) {
+				cont := cleanLine(p.lines[p.index])
+				p.index++
+				if cont == "" {
+					continue
+				}
+				parts = append(parts, cont)
+				if !strings.HasSuffix(cont, ",") {
+					break
+				}
+			}
+			line = strings.Join(parts, " ")
 		}
 		low := strings.ToLower(line)
 		normalized := normalizeBlockLine(line)

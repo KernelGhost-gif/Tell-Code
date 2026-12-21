@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -45,6 +46,8 @@ type userFunction struct {
 	params     []string
 	paramTypes []string
 	returnType string
+	requires   []contractSpec
+	ensures    []contractSpec
 	body       []node
 	closure    *env
 	runtime    *runtime
@@ -88,6 +91,8 @@ type runtime struct {
 	callSiteLine    int
 	callSiteColumn  int
 	limits          ExecutionLimits
+	sandbox         *SandboxPolicy
+	deadline        time.Time
 	modules         map[string]map[string]any
 	bytecodeModules map[string]BytecodeProgram
 	loading         map[string]bool
@@ -323,6 +328,7 @@ func (s *Session) Exec(source, filename string) error {
 	}
 	r := s.runtime
 	r.filename = filename
+	r.resetDeadline()
 	err = r.execute(nodes, r.global)
 	if err != nil {
 		var signalErr signal

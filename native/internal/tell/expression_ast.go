@@ -214,19 +214,60 @@ func (p *expressionParser) parsePrefix() (expression, error) {
 	case "[":
 		items := []expression{}
 		if p.peek() != "]" {
-			for {
-				item, err := p.parsePrecedence(1)
-				if err != nil {
-					return nil, err
+			firstItem, err := p.parsePrecedence(1)
+			if err != nil {
+				return nil, err
+			}
+			if p.peek() == "ident" && strings.EqualFold(p.tokens[p.pos].text, "for") {
+				forToken := p.take()
+				if p.peek() == "ident" && strings.EqualFold(p.tokens[p.pos].text, "each") {
+					p.take()
 				}
-				items = append(items, item)
-				if p.peek() != "," {
-					break
+				if p.peek() != "ident" {
+					return nil, p.syntaxError("expected loop variable name in list comprehension")
 				}
+				varName := p.take().text
+				if p.peek() != "in" {
+					return nil, p.syntaxError("expected 'in' in list comprehension")
+				}
+				p.take()
+				iterable, iterErr := p.parsePrecedence(1)
+				if iterErr != nil {
+					return nil, iterErr
+				}
+				var filterExpr expression
+				if p.peek() == "ident" && strings.EqualFold(p.tokens[p.pos].text, "where") {
+					p.take()
+					filterExpr, err = p.parsePrecedence(1)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if p.peek() != "]" {
+					return nil, p.syntaxError("expected ] after list comprehension")
+				}
+				p.take()
+				value = comprehensionExpression{
+					element:  firstItem,
+					name:     varName,
+					iterable: iterable,
+					filter:   filterExpr,
+					line:     forToken.line,
+					column:   forToken.column,
+				}
+				break
+			}
+			items = append(items, firstItem)
+			for p.peek() == "," {
 				p.take()
 				if p.peek() == "]" {
 					break
 				}
+				item, itemErr := p.parsePrecedence(1)
+				if itemErr != nil {
+					return nil, itemErr
+				}
+				items = append(items, item)
 			}
 		}
 		if p.peek() != "]" {
@@ -415,6 +456,8 @@ func expressionPosition(expr expression) (int, int) {
 		return expressionPosition(value.value)
 	case listExpression:
 		if len(value.items) > 0 { return expressionPosition(value.items[0]) }
+	case comprehensionExpression:
+		return value.line, value.column
 	case tupleExpression:
 		if len(value.items) > 0 { return expressionPosition(value.items[0]) }
 	case setExpression:
@@ -509,6 +552,8 @@ func (r *runtime) evalExpression(expr expression, e *env) (any, error) {
 			items = append(items, value)
 		}
 		return items, nil
+	case comprehensionExpression:
+		return r.evalComprehension(x, e)
 	case tupleExpression:
 		items := make(tupleValue, 0, len(x.items))
 		for _, item := range x.items {
@@ -563,6 +608,9 @@ func (r *runtime) evalExpression(expr expression, e *env) (any, error) {
 				return nil, fail("duplicate named argument %q", argument.name)
 			}
 			named[argument.name] = arg
+		}
+		if permErr := r.checkForeignCall(callee); permErr != nil {
+			return nil, withSourceLocation(permErr, r.filename, x.line, x.column)
 		}
 		previousLine, previousColumn := r.callSiteLine, r.callSiteColumn
 		r.callSiteLine, r.callSiteColumn = x.line, x.column
