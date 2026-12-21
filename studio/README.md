@@ -42,3 +42,17 @@ Set `TELL_NATIVE_EXECUTABLE` to use a particular Go runtime binary. Studio
 remains a single-buffer editor foundation; project workspaces, source-level
 breakpoints and stepping, arbitrary runtime-state restoration, and complete
 Go/TellC semantic unification are not implemented.
+
+## Execution Rewind and runtime reports
+
+Completed interpreter traces are retained in bounded JSONL history under the platform
+user-data directory. Set `TELL_STUDIO_DATA_DIR` to choose a different location.
+Use **Rewind ← / →** to browse runs for the current source file. Adjacent runs are
+compared by statement source and execution occurrence, with binding deltas and explicit
+loop iteration coordinates when emitted by the runtime.
+
+The report toolbar runs `tell effects --json <file>`, `tell jit-inspect --json`,
+`tell xray --json <file>`, and `tell race --json --conformance --root <repo>`.
+Reports are consumed as JSON v1. Missing producers display an unavailable state rather
+than synthetic results. Race Engines opens a conformance leaderboard and can be closed
+with the same control.

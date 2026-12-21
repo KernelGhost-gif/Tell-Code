@@ -134,6 +134,55 @@ class LanguageServerTests(unittest.TestCase):
                           hover["result"]["contents"]["value"])
             self.assertIn("Calculate the arithmetic mean.", hover["result"]["contents"]["value"])
 
+    def test_foreign_signature_help_and_async_arity_warnings(self):
+        if os.name == "nt":
+            self.skipTest("the fake tell executable in this test uses a POSIX shell script")
+        with tempfile.TemporaryDirectory() as directory:
+            fake_tell = Path(directory) / "tell-xray"
+            fake_tell.write_text(
+                "#!/bin/sh\\n"
+                "cat <<'JSON'\\n"
+                '{"v":1,"imports":[{"alias":"stats","library":"python","module":"statistics",'
+                '"runtime_status":"ready","exports":[{"name":"mean",'
+                '"parameters":[{"name":"values","type":"list of number","confidence":"declared"}],'
+                '"return_type":"number","return_confidence":"declared","confidence":"declared",'
+                '"docstring":"Calculate the arithmetic mean."}]}]}\\n'
+                "JSON\\n",
+                encoding="utf-8",
+            )
+            fake_tell.chmod(0o755)
+            source = (
+                "Use the Python library called statistics as stats.\\n"
+                "Say stats.mean([12], 3).\\n"
+            )
+            responses = self.exchange([
+                {"method": "textDocument/didOpen", "params": {"textDocument": {
+                    "uri": URI, "text": source, "version": 1}}},
+                {"id": "foreign-signature", "method": "textDocument/signatureHelp", "params": {
+                    "textDocument": {"uri": URI}, "position": {"line": 1, "character": 17}}},
+                {"id": "foreign-hover", "method": "textDocument/hover", "params": {
+                    "textDocument": {"uri": URI}, "position": {"line": 1, "character": 11}}},
+            ], extra_env={"TELL_XRAY_EXECUTABLE": str(fake_tell)})
+
+            initialized = next(message for message in responses if message.get("id") == 1)
+            self.assertIn("signatureHelpProvider",
+                          initialized["result"]["capabilities"])
+            signature = next(message for message in responses if message.get("id") == "foreign-signature")
+            self.assertEqual(signature["result"]["activeParameter"], 0)
+            self.assertIn("mean(values: list of number) -> number [declared]",
+                          signature["result"]["signatures"][0]["label"])
+            warning_messages = [
+                diagnostic["message"]
+                for message in responses
+                if message.get("method") == "textDocument/publishDiagnostics"
+                for diagnostic in message.get("params", {}).get("diagnostics", [])
+                if diagnostic.get("source") == "tell-xray"
+            ]
+            self.assertTrue(
+                any("stats.mean expects 1 argument(s), got 2" in message for message in warning_messages),
+                warning_messages,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

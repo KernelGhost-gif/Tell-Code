@@ -50,7 +50,12 @@ try {
 `
 
 type javascriptModule struct{ name string }
-type javascriptFunction struct{ module, name string }
+type javascriptFunction struct {
+	module string
+	name string
+	runtime *runtime
+	signature *XRayFunction
+}
 type javaScriptCallRequest struct {
 	Module string `json:"module"`
 	Function string `json:"function"`
