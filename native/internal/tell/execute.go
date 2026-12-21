@@ -13,6 +13,8 @@ func (r *runtime) execute(nodes []node, e *env) error {
 		if deadlineErr := r.checkDeadline(); deadlineErr != nil {
 			return withSourceLocation(deadlineErr, r.filename, n.line, n.column)
 		}
+		var beforeBindings []TraceBinding
+		if r.traceSink != nil { beforeBindings = r.traceBindings(e) }
 		previous := traceLocation{}
 		if r.traceSink != nil {
 			previous = r.traceSink.pushLocation(n.line, n.column)
@@ -29,7 +31,7 @@ func (r *runtime) execute(nodes []node, e *env) error {
 			}
 		}
 		if r.traceSink != nil {
-			r.traceStatement(n, e, locatedErr)
+			r.traceStatement(n, e, locatedErr, beforeBindings)
 		}
 		if err != nil {
 			var control signal
@@ -62,6 +64,8 @@ func (r *runtime) execNode(n node, e *env) error {
 		return r.execute(n.otherwise, e)
 	case "while":
 		iterations := 0
+		loopID := uint64(0)
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for {
 			v, err := r.evalControlExpression(n, e)
 			if err != nil {
@@ -77,6 +81,7 @@ func (r *runtime) execNode(n node, e *env) error {
 				return deadlineErr
 			}
 			iterations++
+			if r.traceSink != nil { r.traceSink.setLoopIteration(loopID, uint64(iterations)) }
 			err = r.execute(n.body, e)
 			if err != nil {
 				var s signal
@@ -102,10 +107,13 @@ func (r *runtime) execNode(n node, e *env) error {
 		if count < 0 || count > r.limits.MaxLoopIterations {
 			return fail("repeat count must be between 0 and %d", r.limits.MaxLoopIterations)
 		}
+		loopID := uint64(0)
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for i := 1; i <= count; i++ {
 			if deadlineErr := r.checkDeadline(); deadlineErr != nil {
 				return deadlineErr
 			}
+			if r.traceSink != nil { r.traceSink.setLoopIteration(loopID, uint64(i)) }
 			e.set("_repeat_index", float64(i))
 			err := r.execute(n.body, e)
 			if err != nil {
@@ -147,6 +155,8 @@ func (r *runtime) execNode(n node, e *env) error {
 			}
 		}
 		loopNames, _ := parseLoopNames(n.name)
+		loopID := uint64(0)
+		if r.traceSink != nil { loopID = r.traceSink.beginLoop(fmt.Sprintf("%s:%d:%d:%s", r.filename, n.line, n.column, n.kind)); defer r.traceSink.endLoop(loopID) }
 		for index, item := range items {
 			if index >= r.limits.MaxLoopIterations {
 				return fail("for-each loop exceeded the configured limit of %d iterations", r.limits.MaxLoopIterations)
@@ -154,6 +164,7 @@ func (r *runtime) execNode(n node, e *env) error {
 			if deadlineErr := r.checkDeadline(); deadlineErr != nil {
 				return deadlineErr
 			}
+			if r.traceSink != nil { r.traceSink.setLoopIteration(loopID, uint64(index+1)) }
 			if err := bindLoopValues(e, loopNames, item); err != nil {
 				return err
 			}

@@ -208,3 +208,117 @@ func TestNewTraceSinkRejectsTooSmallLimit(t *testing.T) {
 		t.Fatal("expected event limits below three to be rejected")
 	}
 }
+
+
+func TestRunWithTraceEmitsNestedLoopCoordinatesAndDeltas(t *testing.T) {
+	source := "Let total be 0.\nRepeat 2 times:\n    For each increment in [1, 2]:\n        Set total to total plus increment.\n        Say total.\n    End loop.\nEnd repeat.\nSay total.\n"
+	var output bytes.Buffer
+	if err := RunWithTrace(source, "nested-loops.tell", strings.NewReader(""), &output, TraceOptions{}); err != nil { t.Fatalf("RunWithTrace: %v", err) }
+	events := decodeTraceEvents(t, &output)
+	var body []TraceEvent
+	for _, event := range events { if event.Type=="statement" && event.Line==4 { body=append(body,event) } }
+	if len(body)!=4 { t.Fatalf("want four loop-body statements, got %#v",body) }
+	if len(body[0].LoopPath)!=2 { t.Fatalf("missing nested path: %#v",body[0]) }
+	outerID, innerID := body[0].LoopPath[0].LoopID, body[0].LoopPath[1].LoopID
+	if outerID==0 || innerID==0 || outerID==innerID { t.Fatalf("invalid loop identities: %#v",body[0].LoopPath) }
+	wantOuter, wantInner := []uint64{1,1,2,2}, []uint64{1,2,1,2}
+	for i,event := range body {
+		if len(event.LoopPath)!=2 || event.LoopPath[0].LoopID!=outerID || event.LoopPath[0].Iteration!=wantOuter[i] ||
+			event.LoopPath[1].LoopID!=innerID || event.LoopPath[1].Iteration!=wantInner[i] ||
+			event.LoopID!=innerID || event.Iteration!=wantInner[i] { t.Fatalf("incorrect loop path %d: %#v",i,event) }
+		if len(event.Changes)==0 || event.Changes[0].Name!="total" || event.Changes[0].Kind!="changed" { t.Fatalf("missing total delta: %#v",event.Changes) }
+	}
+	outside,ok:=findTraceEvent(events,"statement",8)
+	if !ok || outside.LoopID!=0 || len(outside.LoopPath)!=0 { t.Fatalf("loop context leaked: %#v",outside) }
+}
+
+func TestRunWithTraceDetectsSameShapeCollectionMutation(t *testing.T) {
+	source := "Let items be [1, 2].\nSet items[0] to 9.\n"
+	var output bytes.Buffer
+	if err:=RunWithTrace(source,"collection-delta.tell",strings.NewReader(""),&output,TraceOptions{}); err!=nil { t.Fatalf("RunWithTrace: %v",err) }
+	events:=decodeTraceEvents(t,&output)
+	statement,ok:=findTraceEvent(events,"statement",2)
+	if !ok || len(statement.Changes)!=1 { t.Fatalf("expected one collection delta: %#v",statement) }
+	change:=statement.Changes[0]
+	if change.Name!="items" || change.Kind!="changed" || change.Before==nil || change.After==nil { t.Fatalf("bad collection delta: %#v",change) }
+	if change.Before.Shape==nil || change.After.Shape==nil || change.Before.Shape.Length!=2 || change.After.Shape.Length!=2 ||
+		change.Before.Fingerprint==change.After.Fingerprint { t.Fatalf("same-shape write was missed: %#v",change) }
+}
+
+func TestRunWithTraceTracksWhileAndForEachIterations(t *testing.T) {
+	tests:=[]struct{name,source string; line int; want []uint64}{
+		{name:"while",source:"Let index be 0.\nWhile index is less than 3:\n    Set index to index plus 1.\nEnd while.\n",line:3,want:[]uint64{1,2,3}},
+		{name:"for-each",source:"For each item in [4, 5, 6]:\n    Say item.\nEnd loop.\n",line:2,want:[]uint64{1,2,3}},
+	}
+	for _,test:=range tests { t.Run(test.name,func(t *testing.T){
+		var output bytes.Buffer
+		if err:=RunWithTrace(test.source,test.name+".tell",strings.NewReader(""),&output,TraceOptions{}); err!=nil { t.Fatalf("RunWithTrace: %v",err) }
+		var got []uint64
+		for _,event:=range decodeTraceEvents(t,&output) { if event.Type=="statement" && event.Line==test.line {
+			if event.LoopID==0 || len(event.LoopPath)!=1 { t.Fatalf("missing loop coordinates: %#v",event) }
+			got=append(got,event.Iteration)
+		} }
+		if len(got)!=len(test.want) { t.Fatalf("got iterations %v, want %v",got,test.want) }
+		for i:=range got { if got[i]!=test.want[i] { t.Fatalf("got iterations %v, want %v",got,test.want) } }
+	}) }
+}
+
+
+func TestRunWithTraceLoopContextUnwindsOnBreakContinueAndError(t *testing.T) {
+    cases := []struct {
+        name string
+        source string
+        eventLine int
+        wantIterations []uint64
+        expectRunError bool
+        outsideLine int
+    }{
+        {
+            name: "break",
+            source: "Repeat 3 times:\n    Stop this loop.\nEnd repeat.\nSay \"outside\".\n",
+            eventLine: 2, wantIterations: []uint64{1}, outsideLine: 4,
+        },
+        {
+            name: "continue",
+            source: "Repeat 3 times:\n    Skip to the next repetition.\n    Say \"unreachable\".\nEnd repeat.\nSay \"outside\".\n",
+            eventLine: 2, wantIterations: []uint64{1, 2, 3}, outsideLine: 5,
+        },
+        {
+            name: "body-error",
+            source: "Repeat 1 times:\n    Raise an error saying \"boom\".\nEnd repeat.\n",
+            eventLine: 2, wantIterations: []uint64{1}, expectRunError: true,
+        },
+    }
+    for _, test := range cases {
+        t.Run(test.name, func(t *testing.T) {
+            var output bytes.Buffer
+            err := RunWithTrace(test.source, test.name+".tell", strings.NewReader(""), &output, TraceOptions{})
+            if test.expectRunError && err == nil { t.Fatal("expected runtime failure") }
+            if !test.expectRunError && err != nil { t.Fatalf("RunWithTrace: %v", err) }
+            events := decodeTraceEvents(t, &output)
+            var iterations []uint64
+            for _, event := range events {
+                if event.Type == "statement" && event.Line == test.eventLine {
+                    if event.LoopID == 0 || len(event.LoopPath) != 1 {
+                        t.Fatalf("loop event lost its identity: %#v", event)
+                    }
+                    iterations = append(iterations, event.Iteration)
+                }
+            }
+            if len(iterations) != len(test.wantIterations) {
+                t.Fatalf("iteration sequence got %v, want %v", iterations, test.wantIterations)
+            }
+            for i := range iterations {
+                if iterations[i] != test.wantIterations[i] {
+                    t.Fatalf("iteration sequence got %v, want %v", iterations, test.wantIterations)
+                }
+            }
+            if test.outsideLine != 0 {
+                outside, ok := findTraceEvent(events, "statement", test.outsideLine)
+                if !ok || outside.LoopID != 0 || len(outside.LoopPath) != 0 {
+                    t.Fatalf("loop context leaked beyond %s: %#v", test.name, outside)
+                }
+            }
+        })
+    }
+}

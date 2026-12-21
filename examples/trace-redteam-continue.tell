@@ -1,0 +1,7 @@
+# Continue must publish each active iteration but skip the following statement.
+Let seen be 0.
+Repeat 3 times:
+    Skip to the next repetition.
+    Set seen to seen plus 1.
+End repeat.
+Say seen.

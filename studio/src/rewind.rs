@@ -229,11 +229,14 @@ pub fn source_hash(source: &str) -> String {
 fn event_key(event: &TraceEvent, occurrence: usize) -> String {
     let kind = event.kind.as_deref().unwrap_or("statement");
     let source = event.source.as_deref().unwrap_or("");
-    if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
-        format!("{kind}|{source}|loop:{loop_id}|iteration:{iteration}|occurrence:{occurrence}")
-    } else {
-        format!("{kind}|{source}|occurrence:{occurrence}")
-    }
+    let path = if !event.loop_path.is_empty() {
+        event.loop_path.iter().map(|position| format!("{}:{}",position.loop_id,position.iteration))
+            .collect::<Vec<_>>().join(">")
+    } else if let (Some(loop_id),Some(iteration))=(event.loop_id,event.iteration) {
+        format!("{loop_id}:{iteration}")
+    } else { String::new() };
+    if path.is_empty() { format!("{kind}|{source}|occurrence:{occurrence}") }
+    else { format!("{kind}|{source}|loop-path:{path}|occurrence:{occurrence}") }
 }
 
 fn statement_map<'a>(events: &'a [TraceEvent]) -> BTreeMap<String, &'a TraceEvent> {
@@ -250,7 +253,7 @@ fn statement_map<'a>(events: &'a [TraceEvent]) -> BTreeMap<String, &'a TraceEven
 }
 
 fn event_value(event: &TraceEvent) -> String {
-    serde_json::to_string(&(&event.bindings, &event.signal, &event.result, &event.error))
+    serde_json::to_string(&(&event.bindings, &event.changes, &event.signal, &event.result, &event.error))
         .unwrap_or_default()
 }
 
@@ -272,7 +275,13 @@ fn statement_detail(status: &str, event: &TraceEvent, previous: Option<&TraceEve
     let kind = event.kind.as_deref().unwrap_or("statement");
     let source = short_text(event.source.as_deref().unwrap_or(""), 54);
     let mut detail = format!("{status} {line} {kind}: {source}");
-    if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
+    if !event.loop_path.is_empty() {
+        let path = event.loop_path.iter()
+            .map(|position| format!("{}:{}", position.loop_id, position.iteration))
+            .collect::<Vec<_>>()
+            .join(" > ");
+        detail.push_str(&format!(" · loop path {path}"));
+    } else if let (Some(loop_id), Some(iteration)) = (event.loop_id, event.iteration) {
         detail.push_str(&format!(" · loop {loop_id} iteration {iteration}"));
     }
     if let Some(before) = previous {
@@ -337,8 +346,10 @@ mod tests {
             filename: Some("demo.tell".into()), line: Some(1), column: Some(1),
             kind: Some("assignment".into()), source: Some(source.into()),
             bindings: vec![TraceBinding {
-                name: "total".into(), value_type: "number".into(), value: value.into(), shape: None,
+                name: "total".into(), value_type: "number".into(), value: value.into(),
+                fingerprint: Some(value.into()), shape: None,
             }],
+            changes: Vec::new(), loop_path: Vec::new(),
             text: None, error: None, error_kind: None, signal: None, result: None,
             limit: None, success: None, loop_id: None, iteration: None,
         }
@@ -373,6 +384,29 @@ mod tests {
         let delta = compare_runs(&before, &after);
         assert!(delta.contains("1 added"), "{delta}");
         assert!(delta.contains("added L1 assignment: Ask total."), "{delta}");
+    }
+
+    #[test]
+    fn comparison_uses_complete_nested_loop_path() {
+        let mut before = run("Set total to item.", "0");
+        let mut after = run("Set total to item.", "0");
+        let mut first = statement("Set total to item.", "1", 1);
+        first.loop_path = vec![
+            crate::trace::TraceLoopPosition { loop_id: 1, iteration: 1 },
+            crate::trace::TraceLoopPosition { loop_id: 2, iteration: 1 },
+        ];
+        let mut second = statement("Set total to item.", "2", 2);
+        second.loop_path = vec![
+            crate::trace::TraceLoopPosition { loop_id: 1, iteration: 2 },
+            crate::trace::TraceLoopPosition { loop_id: 2, iteration: 1 },
+        ];
+        before.events = vec![first.clone(), second.clone()];
+        after.events = vec![first, second];
+        after.events[1].bindings[0].value = "3".into();
+        after.events[1].bindings[0].fingerprint = Some("3".into());
+        let delta = compare_runs(&before, &after);
+        assert!(delta.contains("1 changed"), "{delta}");
+        assert!(delta.contains("loop path 1:2 > 2:1"), "{delta}");
     }
 
     #[test]

@@ -1,0 +1,4 @@
+# A collection's contents change while its length and element type stay the same.
+Let items be [1, 2].
+Set items[0] to 9.
+Say items.
