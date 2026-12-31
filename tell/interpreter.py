@@ -1805,10 +1805,16 @@ class Interpreter:
             elif simple["kind"] == "import_module":
                 env.set(simple["names"][0], self._load_module(str(value)))
             elif simple["kind"] == "import_python":
+                module_name = simple["source"]
+                if (
+                    not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", module_name)
+                    or any(not part or part.startswith("_") for part in module_name.split("."))
+                ):
+                    raise TellError(f"Invalid Python module name {module_name!r}.")
                 try:
-                    module = importlib.import_module(simple["source"])
+                    module = importlib.import_module(module_name)
                 except ImportError as exc:
-                    raise TellError(f"Could not import Python module {simple['source']!r}: {exc}") from exc
+                    raise TellError(f"Could not import Python module {module_name!r}: {exc}") from exc
                 env.set(simple["names"][0], module)
             elif simple["kind"] == "import_javascript":
                 env.set(simple["names"][0], JavaScriptModule(simple["source"]))
@@ -2131,7 +2137,11 @@ class Interpreter:
                 target = env.get(parts[0])
                 if not isinstance(target, TellInstance):
                     raise TellError(f"'{parts[0]}' is not a Tell instance.")
-                getattr(target, method)(*(self.evaluate(arg, env) for arg in arguments))
+                try:
+                    bound_method = target.get_member(method)
+                except AttributeError as exc:
+                    raise TellError(str(exc)) from exc
+                bound_method(*(self.evaluate(arg, env) for arg in arguments))
                 return
         rest = _take_prefix(statement, "ask ")
         if rest is not None:
@@ -2271,7 +2281,12 @@ class Interpreter:
         if tell_match:
             arguments = self._split_top_level(tell_match.group(3), " and ") if tell_match.group(3) else []
             target = env.get(tell_match.group(1))
-            method = getattr(target, tell_match.group(2))
+            if not isinstance(target, TellInstance):
+                raise TellError(f"'{tell_match.group(1)}' is not a Tell instance.")
+            try:
+                method = target.get_member(tell_match.group(2))
+            except AttributeError as exc:
+                raise TellError(str(exc)) from exc
             method(*(self.evaluate(argument, env) for argument in arguments))
             return
         match = re.match(r"^set\s+((?:[^\W\d]|_)\w*)\.((?:[^\W\d]|_)\w*)\s+to\s+(.+)$", statement, re.I)

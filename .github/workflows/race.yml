@@ -120,10 +120,11 @@ jobs:
       - name: Fail after collecting both reports when a divergence was found
         if: always()
         shell: bash
+        env:
+          CONFORMANCE_EXIT: ${{ steps.conformance.outputs.exit_code || '0' }}
+          FUZZ_EXIT: ${{ steps.fuzz.outputs.exit_code || '0' }}
         run: |
-          conformance_exit="${{ steps.conformance.outputs.exit_code || '0' }}"
-          fuzz_exit="${{ steps.fuzz.outputs.exit_code || '0' }}"
-          if [ "$conformance_exit" = "1" ] || [ "$fuzz_exit" = "1" ]; then
+          if [ "$CONFORMANCE_EXIT" = "1" ] || [ "$FUZZ_EXIT" = "1" ]; then
             echo "Conformance or fuzzing found a verified engine divergence."
             exit 1
           fi
