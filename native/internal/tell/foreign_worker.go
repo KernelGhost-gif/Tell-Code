@@ -58,6 +58,49 @@ func (b *foreignTailBuffer) String() string {
 	return strings.TrimSpace(string(append([]byte(nil), b.data...)))
 }
 
+type foreignLimitedBuffer struct {
+	mu        sync.Mutex
+	data      []byte
+	max       int
+	truncated bool
+}
+
+func (b *foreignLimitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.max <= 0 {
+		b.max = foreignWorkerMaxLine
+	}
+	remaining := b.max - len(b.data)
+	if remaining > 0 {
+		if len(p) > remaining {
+			b.data = append(b.data, p[:remaining]...)
+			b.truncated = true
+		} else {
+			b.data = append(b.data, p...)
+		}
+	} else if len(p) > 0 {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+func (b *foreignLimitedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.data...)
+}
+
+func (b *foreignLimitedBuffer) String() string {
+	return string(b.Bytes())
+}
+
+func (b *foreignLimitedBuffer) wasTruncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
+}
+
 type foreignWorker struct {
 	language string
 	command  *exec.Cmd
@@ -264,9 +307,10 @@ func (w *foreignWorker) close() error {
 	}
 }
 
-const pythonResidentBridge = `import contextlib, hashlib, importlib, importlib.util, json, os, sys
+const pythonResidentBridge = `import contextlib, hashlib, importlib, importlib.util, json, os, re, sys
 
 _MARKER = "\x1eTELL_JSON\x1e"
+_IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _modules = {}
 
 def _load_module(name, base_dir):
@@ -287,7 +331,7 @@ def _load_module(name, base_dir):
             _modules[target] = module
         return _modules[target]
     if base_dir and base_dir not in sys.path:
-        sys.path.insert(0, base_dir)
+        sys.path.append(base_dir)
     if name not in _modules:
         _modules[name] = importlib.import_module(name)
     return _modules[name]
@@ -302,6 +346,8 @@ for _line in sys.stdin:
         _request = json.loads(_line)
         _module_name = str(_request["module"])
         _function_name = str(_request["function"])
+        if not _IDENT_RE.match(_function_name) or _function_name.startswith("_"):
+            raise ValueError("invalid or private Python function name: " + _function_name)
         _base_dir = os.path.abspath(_request.get("base_dir") or os.getcwd())
         with contextlib.redirect_stdout(sys.stderr):
             _module = _load_module(_module_name, _base_dir)
@@ -510,9 +556,36 @@ func (r *runtime) closeForeignSessions() error {
 }
 
 func (r *runtime) registerForeignSignatures(source, filename string) {
-	if r == nil || (!strings.Contains(strings.ToLower(source), "use the python library called ") &&
-		!strings.Contains(strings.ToLower(source), "use the javascript library called ")) {
+	if r == nil {
 		return
+	}
+	lower := strings.ToLower(source)
+	hasPython := strings.Contains(lower, "use the python library called ")
+	hasJS := strings.Contains(lower, "use the javascript library called ")
+	if !hasPython && !hasJS {
+		return
+	}
+	if r.sandbox != nil && r.sandbox.Enabled {
+		allowPython := r.sandbox.AllowPython
+		allowJS := r.sandbox.AllowJS
+		if !allowPython && !allowJS {
+			return
+		}
+		if (hasPython && !allowPython) || (hasJS && !allowJS) {
+			lines := strings.Split(source, "\n")
+			filtered := make([]string, 0, len(lines))
+			for _, line := range lines {
+				lineLower := strings.ToLower(line)
+				if !allowPython && strings.Contains(lineLower, "use the python library called ") {
+					continue
+				}
+				if !allowJS && strings.Contains(lineLower, "use the javascript library called ") {
+					continue
+				}
+				filtered = append(filtered, line)
+			}
+			source = strings.Join(filtered, "\n")
+		}
 	}
 	document, err := XRaySource(source, filename)
 	if err != nil || document == nil {

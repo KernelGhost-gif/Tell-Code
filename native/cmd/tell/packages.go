@@ -33,6 +33,14 @@ type packageCatalogEntry struct {
 	Executable   string   `json:"executable"`
 }
 
+func validatePackageName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") || strings.ContainsAny(trimmed, "/\\\x00") || strings.Contains(trimmed, "..") {
+		return fmt.Errorf("invalid package name %q", name)
+	}
+	return nil
+}
+
 func loadPackageCatalog() ([]packageCatalogEntry, error) {
 	var entries []packageCatalogEntry
 	if err := json.Unmarshal(packageRegistryJSON, &entries); err != nil {
@@ -43,6 +51,12 @@ func loadPackageCatalog() ([]packageCatalogEntry, error) {
 		name := strings.ToLower(strings.TrimSpace(entry.Name))
 		if name == "" || entry.URL == "" || entry.Compile == "" || entry.Install == "" || len(entry.Languages) == 0 {
 			return nil, fmt.Errorf("invalid package catalogue entry %q: name, url, compile, install, and languages are required", entry.Name)
+		}
+		if err := validatePackageName(entry.Name); err != nil {
+			return nil, fmt.Errorf("invalid package catalogue entry %q: %w", entry.Name, err)
+		}
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(entry.URL)), "https://") {
+			return nil, fmt.Errorf("invalid package catalogue entry %q: url must use https://", entry.Name)
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("duplicate package catalogue entry %q", entry.Name)
@@ -192,6 +206,12 @@ func runPackageCommandWithHome(
 			printPackageUsage(stderr)
 			return 2
 		}
+		for _, name := range operands {
+			if err := validatePackageName(name); err != nil {
+				fmt.Fprintf(stderr, "tell pkg install: %v\n", err)
+				return 2
+			}
+		}
 		executable, lookupErr := lookPath("luna")
 		if lookupErr != nil {
 			fmt.Fprintf(stderr, "tell pkg: Luna was not found on PATH. Install it from %s and try again.\n", lunaInstallURL)
@@ -212,6 +232,10 @@ func runPackageCommandWithHome(
 			printPackageUsage(stderr)
 			return 2
 		}
+		if err := validatePackageName(operands[0]); err != nil {
+			fmt.Fprintf(stderr, "tell pkg remove: %v\n", err)
+			return 2
+		}
 		return runLunaCommandFromPath([]string{"remove", operands[0]}, stdout, stderr, lookPath, runCommand)
 
 	case "list", "update":
@@ -230,6 +254,10 @@ func runPackageCommandWithHome(
 		}
 		manifest := "Lunafile"
 		if len(operands) == 1 {
+			if strings.HasPrefix(operands[0], "-") {
+				fmt.Fprintf(stderr, "tell pkg sync: invalid manifest path %q\n", operands[0])
+				return 2
+			}
 			manifest = operands[0]
 		}
 		info, statErr := os.Stat(manifest)
@@ -258,6 +286,10 @@ func registerCatalogPackage(
 ) int {
 	if strings.TrimSpace(homeDir) == "" {
 		fmt.Fprintln(stderr, "tell pkg: could not determine the home directory")
+		return 1
+	}
+	if err := validatePackageName(entry.Name); err != nil {
+		fmt.Fprintf(stderr, "tell pkg: %v\n", err)
 		return 1
 	}
 	recipePath := filepath.Join(homeDir, ".local", "lunaorigin", entry.Name+".json")

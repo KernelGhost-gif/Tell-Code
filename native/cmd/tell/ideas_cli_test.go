@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -70,5 +71,23 @@ func TestLSPServerLifecycle(t *testing.T) {
 	rendered := output.String()
 	if !strings.Contains(rendered, `"tell-lsp"`) || !strings.Contains(rendered, "publishDiagnostics") || !strings.Contains(rendered, "Requires: n is at least 0") {
 		t.Fatalf("unexpected LSP output:\n%s", rendered)
+	}
+}
+
+func TestLSPFramingAndURIHardening(t *testing.T) {
+	if _, err := readLSPMessage(bufio.NewReader(strings.NewReader("Content-Length: 9999999999\r\n\r\n"))); err == nil {
+		t.Fatal("expected oversized Content-Length to be rejected")
+	}
+	if _, err := readLSPMessage(bufio.NewReader(strings.NewReader("Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"))); err == nil {
+		t.Fatal("expected duplicate Content-Length to be rejected")
+	}
+	if _, err := readLSPMessage(bufio.NewReader(strings.NewReader("NotAHeader\r\n\r\n"))); err == nil {
+		t.Fatal("expected malformed header to be rejected")
+	}
+	if got := lspURIToPath("file:///C:/my%20project/demo.tell"); got != "C:/my project/demo.tell" {
+		t.Fatalf("unexpected decoded Windows URI path: %q", got)
+	}
+	if got := lspURIToPath("file:///tmp/my%20dir/demo.tell"); got != "/tmp/my dir/demo.tell" {
+		t.Fatalf("unexpected decoded POSIX URI path: %q", got)
 	}
 }

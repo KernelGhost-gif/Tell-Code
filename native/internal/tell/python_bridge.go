@@ -85,13 +85,17 @@ func callPython(moduleName, functionName string, args []any, named map[string]an
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, commandArgs...)
 	command.Stdin = bytes.NewReader(input)
-	var stdout, stderr bytes.Buffer
+	stdout := foreignLimitedBuffer{max: foreignWorkerMaxLine}
+	stderr := foreignLimitedBuffer{max: foreignWorkerStderrLimit}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, fail("Python call %s.%s exceeded the 30 second limit", moduleName, functionName)
 		}
 		return nil, fail("could not start Python bridge: %s", strings.TrimSpace(stderr.String()))
+	}
+	if stdout.wasTruncated() {
+		return nil, fail("Python bridge response exceeded %d bytes", foreignWorkerMaxLine)
 	}
 	var response pythonCallResponse
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &response); err != nil {

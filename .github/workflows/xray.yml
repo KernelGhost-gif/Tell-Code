@@ -80,4 +80,5 @@ jobs:
           print("Import X-Ray v1 demo contract passed.")
           PY
       - name: Verify direct module inspection
-        run: "$RUNNER_TEMP/tell" xray --json --module python:statistics > "$RUNNER_TEMP/statistics.json"
+        run: |
+          "$RUNNER_TEMP/tell" xray --json --module python:statistics > "$RUNNER_TEMP/statistics.json"

@@ -98,11 +98,15 @@ func callJavaScript(moduleName, functionName string, args []any, named map[strin
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "--input-type=module", "-e", javaScriptBridge)
 	command.Stdin = bytes.NewReader(input)
-	var stdout, stderr bytes.Buffer
+	stdout := foreignLimitedBuffer{max: foreignWorkerMaxLine}
+	stderr := foreignLimitedBuffer{max: foreignWorkerStderrLimit}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
 		if ctx.Err() == context.DeadlineExceeded { return nil, fail("JavaScript call %s.%s exceeded the 30 second limit", moduleName, functionName) }
 		return nil, fail("could not start JavaScript bridge: %s", strings.TrimSpace(stderr.String()))
+	}
+	if stdout.wasTruncated() {
+		return nil, fail("JavaScript bridge response exceeded %d bytes", foreignWorkerMaxLine)
 	}
 	output := stdout.String()
 	index := strings.LastIndex(output, javaScriptReplyMarker)

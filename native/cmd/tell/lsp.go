@@ -6,12 +6,19 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/KernelGhost-gif/Tell-Code/native/internal/tell"
 )
+
+const maxLSPMessageSize = 32 * 1024 * 1024
+
+func lspXRayEnabled() bool {
+	return os.Getenv("TELL_LSP_ALLOW_XRAY") == "1"
+}
 
 type lspMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -269,26 +276,28 @@ func (s *lspServer) handleCompletion(msg lspMessage) {
 	filename := lspURIToPath(params.TextDocument.URI)
 	items := []map[string]any{}
 
-	// Dot-completion for foreign imports via Import X-Ray.
-	if alias := aliasBeforeDot(text, params.Position.Line, params.Position.Character); alias != "" {
-		if xray, err := tell.XRaySource(text, filename); err == nil {
-			for _, imp := range xray.Imports {
-				if imp.Alias != alias {
-					continue
-				}
-				for _, fn := range imp.Exports {
-					items = append(items, map[string]any{
-						"label":         fn.Name,
-						"kind":          3,
-						"detail":        formatXRaySignature(fn),
-						"documentation": fn.Docstring,
-					})
+	// Dot-completion for foreign imports via Import X-Ray (opt-in to avoid executing untrusted modules on edit).
+	if lspXRayEnabled() {
+		if alias := aliasBeforeDot(text, params.Position.Line, params.Position.Character); alias != "" {
+			if xray, err := tell.XRaySource(text, filename); err == nil {
+				for _, imp := range xray.Imports {
+					if imp.Alias != alias {
+						continue
+					}
+					for _, fn := range imp.Exports {
+						items = append(items, map[string]any{
+							"label":         fn.Name,
+							"kind":          3,
+							"detail":        formatXRaySignature(fn),
+							"documentation": fn.Docstring,
+						})
+					}
 				}
 			}
-		}
-		if len(items) > 0 {
-			s.reply(msg.ID, items)
-			return
+			if len(items) > 0 {
+				s.reply(msg.ID, items)
+				return
+			}
 		}
 	}
 
@@ -340,7 +349,7 @@ func (s *lspServer) handleHover(msg lspMessage) {
 		s.reply(msg.ID, nil)
 		return
 	}
-	if strings.Contains(word, ".") {
+	if lspXRayEnabled() && strings.Contains(word, ".") {
 		alias, member, _ := strings.Cut(word, ".")
 		if xray, err := tell.XRaySource(text, filename); err == nil {
 			for _, imp := range xray.Imports {
@@ -449,11 +458,19 @@ func (s *lspServer) handleDefinition(msg lspMessage) {
 	filename := lspURIToPath(params.TextDocument.URI)
 	word := wordAtPosition(text, params.Position.Line, params.Position.Character)
 	if line, col, _, found := tell.FindSymbolDefinition(text, filename, word); found {
+		startLine := line - 1
+		if startLine < 0 {
+			startLine = 0
+		}
+		startCol := col - 1
+		if startCol < 0 {
+			startCol = 0
+		}
 		s.reply(msg.ID, map[string]any{
 			"uri": params.TextDocument.URI,
 			"range": map[string]any{
-				"start": map[string]int{"line": line - 1, "character": col - 1},
-				"end":   map[string]int{"line": line - 1, "character": col - 1 + len(word)},
+				"start": map[string]int{"line": startLine, "character": startCol},
+				"end":   map[string]int{"line": startLine, "character": startCol + len(word)},
 			},
 		})
 		return
@@ -526,10 +543,17 @@ func readLSPMessage(reader *bufio.Reader) ([]byte, error) {
 		if line == "" {
 			break
 		}
-		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
-			value := strings.TrimSpace(line[len("content-length:"):])
+		name, value, ok := strings.Cut(line, ":")
+		if !ok {
+			return nil, fmt.Errorf("malformed LSP header line %q", line)
+		}
+		if strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
+			if contentLength >= 0 {
+				return nil, fmt.Errorf("duplicate Content-Length header")
+			}
+			value = strings.TrimSpace(value)
 			parsed, convErr := strconv.Atoi(value)
-			if convErr != nil || parsed < 0 {
+			if convErr != nil || parsed < 0 || parsed > maxLSPMessageSize {
 				return nil, fmt.Errorf("invalid Content-Length %q", value)
 			}
 			contentLength = parsed
@@ -559,7 +583,16 @@ func lspURIToPath(uri string) string {
 	if err != nil || parsed.Scheme != "file" {
 		return uri
 	}
-	return parsed.Path
+	decoded, err := url.PathUnescape(parsed.Path)
+	if err != nil {
+		decoded = parsed.Path
+	}
+	if len(decoded) > 2 && decoded[0] == '/' &&
+		((decoded[1] >= 'a' && decoded[1] <= 'z') || (decoded[1] >= 'A' && decoded[1] <= 'Z')) &&
+		decoded[2] == ':' {
+		decoded = decoded[1:]
+	}
+	return decoded
 }
 
 func wordAtPosition(text string, line, character int) string {

@@ -197,10 +197,14 @@ func TestPackageCommandReportsMissingLuna(t *testing.T) {
 func TestPackageCommandValidationDoesNotInvokeLuna(t *testing.T) {
 	tests := [][]string{
 		{"install"},
+		{"install", "--flag"},
+		{"install", "../escape"},
 		{"remove"},
+		{"remove", "--flag"},
 		{"remove", "one", "two"},
 		{"list", "unexpected"},
 		{"update", "unexpected"},
+		{"sync", "--flag"},
 		{"sync", "one", "two"},
 		{"unknown"},
 	}

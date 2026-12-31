@@ -20,6 +20,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <regex>
 #include <set>
 #include <string>
@@ -126,7 +127,7 @@ std::string shell_quote(const std::string& value) {
 #ifdef _WIN32
     std::string quoted = "\"";
     for (char character : value) {
-        if (character == '"') quoted += "\\\"";
+        if (character == '"') quoted += "\"\"";
         else quoted += character;
     }
     quoted += "\"";
@@ -140,6 +141,20 @@ std::string shell_quote(const std::string& value) {
 #endif
     return quoted;
 }
+
+#ifdef _WIN32
+bool has_windows_cmd_metacharacter(const std::string& value) {
+    for (unsigned char character : value) {
+        if (character == '\r' || character == '\n' || character == '"' ||
+            character == '%' || character == '&' || character == '|' ||
+            character == '<' || character == '>' || character == '^' ||
+            character == '!') {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 std::string path_from_uri(StringRef uri) {
     if (!uri.starts_with("file://")) return {};
@@ -202,8 +217,14 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
         }
     }
 
-    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count() ^
-        static_cast<long long>(std::hash<std::string>{}(uri.str() + source));
+    std::random_device device;
+    const unsigned long long random_part =
+        (static_cast<unsigned long long>(device()) << 32) ^
+        static_cast<unsigned long long>(device());
+    const unsigned long long unique =
+        static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+        static_cast<unsigned long long>(std::hash<std::string>{}(uri.str() + source)) ^
+        random_part;
     std::filesystem::path temporary =
         directory / (".tell-lsp-xray-" + std::to_string(unique) + ".tell");
     {
@@ -227,6 +248,13 @@ ForeignAliases inspect_foreign_imports(StringRef uri, const std::string& source)
         }
     }
 
+#ifdef _WIN32
+    if (has_windows_cmd_metacharacter(executable) || has_windows_cmd_metacharacter(temporary.string())) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return result;
+    }
+#endif
     const std::string command = shell_quote(executable) + " xray --json " +
         shell_quote(temporary.string()) +
 #ifdef _WIN32

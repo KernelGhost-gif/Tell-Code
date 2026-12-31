@@ -130,7 +130,7 @@ try:
         module = importlib.util.module_from_spec(spec)
         with contextlib.redirect_stdout(sys.stderr): spec.loader.exec_module(module)
     else:
-        if base not in sys.path: sys.path.insert(0, base)
+        if base not in sys.path: sys.path.append(base)
         with contextlib.redirect_stdout(sys.stderr): module = importlib.import_module(name)
     functions = []
     for symbol, value in sorted(vars(module).items()):
@@ -322,15 +322,17 @@ func foreignExecutable(env string,candidates ...string)(string,error){if p:=stri
 func inspectPythonXRay(module,base string)(xrayMetadata,error){
 	exe,err:=foreignExecutable("TELL_PYTHON_EXECUTABLE","python3","python");if err!=nil{return xrayMetadata{},fmt.Errorf("Python X-Ray unavailable: %w",err)}
 	input,_:=json.Marshal(map[string]string{"module":module,"base_dir":base});ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
-	cmd:=exec.CommandContext(ctx,exe,"-c",pythonXRayProgram);cmd.Stdin=bytes.NewReader(input);var out,stderr bytes.Buffer;cmd.Stdout,cmd.Stderr=&out,&stderr
+	cmd:=exec.CommandContext(ctx,exe,"-c",pythonXRayProgram);cmd.Stdin=bytes.NewReader(input);out:=foreignLimitedBuffer{max:foreignWorkerMaxLine};stderr:=foreignLimitedBuffer{max:foreignWorkerStderrLimit};cmd.Stdout,cmd.Stderr=&out,&stderr
 	if err=cmd.Run();err!=nil{if ctx.Err()==context.DeadlineExceeded{return xrayMetadata{},fmt.Errorf("Python X-Ray for %s timed out",module)};return xrayMetadata{},fmt.Errorf("Python X-Ray failed: %s",strings.TrimSpace(stderr.String()))}
+	if out.wasTruncated(){return xrayMetadata{},fmt.Errorf("Python X-Ray response exceeded %d bytes",foreignWorkerMaxLine)}
 	var md xrayMetadata;if err=json.Unmarshal(bytes.TrimSpace(out.Bytes()),&md);err!=nil{return md,fmt.Errorf("invalid Python X-Ray response: %w",err)};if md.Error!=""{return md,fmt.Errorf("Python module %s: %s",module,md.Error)};return md,nil
 }
 func inspectJavaScriptXRay(module,base string)(xrayMetadata,error){
 	exe,err:=foreignExecutable("TELL_NODE_EXECUTABLE","node");if err!=nil{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray unavailable: %w",err)}
 	input,_:=json.Marshal(map[string]string{"module":module,"base_dir":base});ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
-	cmd:=exec.CommandContext(ctx,exe,"--input-type=module","-e",javaScriptXRayProgram);cmd.Dir=base;cmd.Stdin=bytes.NewReader(input);var out,stderr bytes.Buffer;cmd.Stdout,cmd.Stderr=&out,&stderr
+	cmd:=exec.CommandContext(ctx,exe,"--input-type=module","-e",javaScriptXRayProgram);cmd.Dir=base;cmd.Stdin=bytes.NewReader(input);out:=foreignLimitedBuffer{max:foreignWorkerMaxLine};stderr:=foreignLimitedBuffer{max:foreignWorkerStderrLimit};cmd.Stdout,cmd.Stderr=&out,&stderr
 	if err=cmd.Run();err!=nil{if ctx.Err()==context.DeadlineExceeded{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray for %s timed out",module)};return xrayMetadata{},fmt.Errorf("JavaScript X-Ray failed: %s",strings.TrimSpace(stderr.String()))}
+	if out.wasTruncated(){return xrayMetadata{},fmt.Errorf("JavaScript X-Ray response exceeded %d bytes",foreignWorkerMaxLine)}
 	const marker = string(rune(30)) + "TELL_XRAY" + string(rune(30));text:=out.String();index:=strings.LastIndex(text,marker);if index<0{return xrayMetadata{},fmt.Errorf("JavaScript X-Ray returned no response: %s",strings.TrimSpace(stderr.String()))}
 	var md xrayMetadata;if err=json.Unmarshal([]byte(strings.TrimSpace(text[index+len(marker):])),&md);err!=nil{return md,fmt.Errorf("invalid JavaScript X-Ray response: %w",err)};if md.Error!=""{return md,fmt.Errorf("JavaScript module %s: %s",module,md.Error)};return md,nil
 }

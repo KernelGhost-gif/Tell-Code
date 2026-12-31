@@ -469,6 +469,41 @@ Say box.fields.
         with self.assertRaisesRegex(TellError, "has no member 'fields'"):
             Interpreter().run(source, "private-fields.tell")
 
+    def test_tell_statement_blocks_private_and_host_methods(self):
+        template = '''Create a class called Box:
+    When creating a Box with value:
+        Remember value as this.value.
+    End constructor.
+End class.
+Let box be a new Box with 3.
+Tell box to {member}.
+'''
+        for member, pattern in (
+            ("get_member with \"value\"", r"has no member 'get_member'"),
+            ("__init__ with 1 and 2", r"private"),
+            ("fields", r"has no member 'fields'"),
+        ):
+            with self.subTest(member=member):
+                with self.assertRaisesRegex(TellError, pattern):
+                    Interpreter().run(template.format(member=member), "tell-private.tell")
+
+        interpreter = Interpreter()
+        interpreter.run('''Create a class called Box:
+    When creating a Box with value:
+        Remember value as this.value.
+    End constructor.
+End class.
+Let box be a new Box with 3.
+''', "tell-private-legacy.tell")
+        for statement, pattern in (
+            ("Tell box to get_member with \"value\".", r"has no member 'get_member'"),
+            ("Tell box to __init__ with 1 and 2.", r"private attributes are not accessible"),
+            ("Tell box to fields.", r"has no member 'fields'"),
+        ):
+            with self.subTest(legacy=statement):
+                with self.assertRaisesRegex(TellError, pattern):
+                    interpreter.execute_statement(statement.rstrip("."), interpreter.global_env)
+
 
 if __name__ == "__main__":
     unittest.main()

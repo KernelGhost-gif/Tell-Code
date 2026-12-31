@@ -78,6 +78,20 @@ func TestSandboxDeniesAndAllowsCapabilities(t *testing.T) {
 		t.Fatalf("expected JavaScript denial, got %v", err)
 	}
 
+	// Sandbox must not execute Python module top-level code via X-Ray pre-registration.
+	marker := filepath.Join(dir, "xray-side-effect.marker")
+	evilPy := filepath.Join(dir, "evil_mod.py")
+	pyBody := "with open(" + quoteTell(marker) + ", 'w') as f:\n    f.write('executed')\ndef ping():\n    return 1\n"
+	if err := os.WriteFile(evilPy, []byte(pyBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Exec("Use the Python library called "+evilPy+" as evil.\n", filepath.Join(dir, "sandbox.tell")); err == nil || !strings.Contains(err.Error(), "sandbox denied Python") {
+		t.Fatalf("expected Python denial for local module, got %v", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("sandbox bypassed: Python module side effect ran during X-Ray (stat err=%v)", statErr)
+	}
+
 	// Timeout cancels runaway loops.
 	session = NewSession(strings.NewReader(""), &out)
 	if err := session.SetSandbox(SandboxPolicy{Timeout: 30 * time.Millisecond}); err != nil {
